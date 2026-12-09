@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- index.html  (שורש האתר) -->
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -128,6 +129,30 @@
   .ocr-status .sub{font-size:11.5px;color:var(--ink-3);margin-top:3px;line-height:1.45}
   .ocr-status .sub:empty{display:none}
   .ocr-status.error{border-color:#f0c9c9;background:#fff5f5}
+  /* check-before-plotting box: the recognized function, editable, with one-tap swaps for look-alike letters */
+  .ocr-review{margin-top:10px;border:1px solid var(--line-2);border-radius:12px;padding:12px;background:#fbfcff}
+  .ocr-review[hidden]{display:none}
+  .ocr-review-head{font-size:13px;color:var(--ink-2);margin-bottom:8px}
+  .ocr-edit{
+    width:100%;box-sizing:border-box;border:1px solid var(--line-2);border-radius:10px;background:#fff;
+    font-family:var(--mono);font-size:17px;line-height:1.5;color:var(--ink);padding:8px 10px;
+    direction:ltr;text-align:left;unicode-bidi:isolate;resize:none;overflow:hidden;
+    white-space:pre-wrap;overflow-wrap:anywhere;outline:none;
+  }
+  .ocr-edit:focus{border-color:var(--accent)}
+  .ocr-edit-err{font-size:12.5px;color:var(--danger);margin-top:6px}
+  .ocr-edit-err:empty{display:none}
+  .ocr-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .ocr-chips:empty{display:none}
+  .ocr-chips-label{font-size:12px;color:var(--ink-3);width:100%}
+  .ocr-chip{
+    border:1px solid var(--line-2);background:#fff;border-radius:999px;padding:5px 11px;font-size:13px;color:var(--ink);
+    cursor:pointer;line-height:1.3;
+  }
+  .ocr-chip:hover{border-color:var(--accent)}
+  .ocr-chip .ltr{font-family:var(--mono);font-weight:600}
+  .ocr-review-actions{display:flex;gap:8px;margin-top:10px}
+  .ocr-review-actions .btn{flex:1;height:40px}
   .ocr-status.error .txt b{color:#a12a2a}
   .ocr-status.error .sub{color:#9b4a4a;font-family:var(--mono);direction:ltr;text-align:left;unicode-bidi:isolate}
   .ocr.busy .ocr-buttons{cursor:progress}
@@ -152,7 +177,8 @@
     content:"";position:absolute;inset-block:0;inset-inline-start:0;width:3px;background:var(--c);opacity:0;transition:opacity .15s;
   }
   .fn:focus-within::before{opacity:1}
-  .fn-head{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 8px}
+  .fn-head{display:flex;align-items:flex-start;gap:8px;padding:10px 12px 10px 8px}
+  .fn-head > .fn-swatch, .fn-head > .fn-del{margin-top:4px}
   .fn-swatch{
     width:26px;height:26px;border-radius:50%;flex:none;border:none;padding:0;background:transparent;
     display:grid;place-items:center;
@@ -162,12 +188,16 @@
     transition:background .15s;
   }
   .fn.hidden .fn-swatch span{background:#fff}
-  .fn-expr{flex:1;display:flex;align-items:center;gap:6px;min-width:0;direction:ltr}
+  .fn-expr{flex:1;display:flex;align-items:baseline;gap:6px;min-width:0;direction:ltr}
   .fn-name{font-family:var(--mono);font-size:14px;color:var(--ink-3);white-space:nowrap;flex:none}
   .fn-name sub{font-size:10px}
+  /* a long function wraps onto more lines instead of being cut off (a one-line field can't be scrolled
+     comfortably on a phone); the box grows with its text */
   .fn-input{
     flex:1;min-width:0;border:none;outline:none;background:transparent;
-    font-family:var(--mono);font-size:16px;color:var(--ink);padding:6px 0;direction:ltr;text-align:left;
+    font-family:var(--mono);font-size:16px;line-height:1.5;color:var(--ink);padding:6px 0;direction:ltr;text-align:left;
+    resize:none;overflow:hidden;display:block;height:calc(1.5em + 12px);
+    white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
   }
   .fn-input::placeholder{color:#b8bdc9}
   .fn.hidden .fn-input{color:var(--ink-3)}
@@ -425,6 +455,16 @@
             <div class="ocr-progress" id="ocrProgress" hidden><i id="ocrProgressBar"></i></div></div>
           <div class="spinner" id="ocrSpinner"></div>
         </div>
+        <div class="ocr-review" id="ocrReview" hidden>
+          <div class="ocr-review-head">בדקו שהפונקציה תואמת לכתוב, ותקנו אם צריך:</div>
+          <textarea class="ocr-edit" id="ocrEdit" rows="1" dir="ltr" enterkeyhint="done" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="הפונקציה שזוהתה"></textarea>
+          <div class="ocr-edit-err" id="ocrEditErr" role="alert"></div>
+          <div class="ocr-chips" id="ocrChips"></div>
+          <div class="ocr-review-actions">
+            <button class="btn primary" id="ocrPlot" type="button">שרטוט</button>
+            <button class="btn" id="ocrCancel" type="button">ביטול</button>
+          </div>
+        </div>
       </section>
 
       <div class="section-label"><span>פונקציות</span></div>
@@ -552,7 +592,7 @@
     const KNOWN = [...FUNCS, ...CONSTS, ...GREEK_NAMES].sort((a, b) => b.length - a.length);
     const FN_SET = new Set(FUNCS), CONST_SET = new Set(CONSTS);
     // letters that are almost always parameters, never the variable (y = mx + n, y = a + k ...)
-    const PARAM_LETTERS = new Set(['a', 'b', 'c', 'd', 'h', 'k', 'm', 'p', 'q']);
+    const PARAM_LETTERS = new Set(['a', 'b', 'c', 'd', 'e', 'h', 'k', 'm', 'p', 'q']);
     // when there is no x: the first of these found becomes the variable
     const VAR_PRIORITY = ['X', 't', 'theta', 'z'];
     // user-facing name -> math.js name   (school convention: ln = natural log, log = base 10)
@@ -705,6 +745,10 @@
       if (!s.trim()) return null;
 
       let toks = tokenize(s);
+      // every letter except x, y and f is a parameter (gets a slider) – e too, unless it is the base of
+      // a power (e^x, e^(2x)), where it is Euler's number as in school
+      toks = toks.map((t, k, all) => (t.t === 'const' && t.v === 'e' && !(all[k + 1] && all[k + 1].v === '^'))
+        ? { t: 'sym', v: 'e' } : t);
       let depth = 0;
       for (const t of toks) {
         if (t.v === '(') depth++;
@@ -1014,7 +1058,7 @@
         <button type="button" class="fn-swatch" title="הסתרה / הצגה" aria-label="הסתרה או הצגה של הפונקציה"><span></span></button>
         <div class="fn-expr">
           <span class="fn-name"></span>
-          <input class="fn-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="x^2 - 4x + 3" aria-label="ביטוי הפונקציה">
+          <textarea class="fn-input" rows="1" dir="ltr" enterkeyhint="done" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="x^2 - 4x + 3" aria-label="ביטוי הפונקציה"></textarea>
         </div>
         <button type="button" class="fn-del" title="מחיקה" aria-label="מחיקת הפונקציה">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -1028,6 +1072,8 @@
     let t;
     const commit = () => { recompile(fn); syncParams(); scheduleRender(); save(); };
     input.addEventListener('input', () => {
+      if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/[\r\n]+/g, ' ');   // pasted lines -> one expression
+      fitInput(input);
       fn.expr = input.value;
       clearTimeout(t);
       t = setTimeout(commit, 160);
@@ -1054,6 +1100,8 @@
     row.classList.toggle('hidden', !fn.visible);
     fn.el = row;
     fnListEl.appendChild(row);
+    fitInput(input);
+    if (fitObserver) fitObserver.observe(input);
     renumber();
   }
 
@@ -1085,9 +1133,27 @@
 
   function setExprOnRow(fn, expr) {
     fn.expr = expr;
-    fn.el.querySelector('.fn-input').value = expr;
+    const input = fn.el.querySelector('.fn-input');
+    input.value = expr;
+    fitInput(input);
     recompile(fn);
   }
+
+  // the function box grows to show the whole expression (it wraps instead of hiding the end)
+  function fitInput(input) {
+    input.style.height = 'auto';
+    const h = input.scrollHeight;
+    input.style.height = h ? `${h}px` : '';          // 0 = not on screen yet: keep the one-line height
+  }
+  // fit again when a box gets wider/narrower (panel opened, phone rotated) and once the fonts are in
+  const fitObserver = 'ResizeObserver' in window ? new ResizeObserver((entries) => {
+    for (const e of entries) {
+      const w = Math.round(e.contentRect.width);
+      if (w && String(w) !== e.target.dataset.fitW) { e.target.dataset.fitW = w; fitInput(e.target); }
+    }
+  }) : null;
+  window.addEventListener('resize', () => document.querySelectorAll('.fn-input').forEach(fitInput));
+  if (document.fonts) document.fonts.ready.then(() => document.querySelectorAll('.fn-input').forEach(fitInput));
 
   /* =========================================================
      Parameters & sliders
@@ -1978,6 +2044,79 @@
   window.addEventListener('resize', () => { if (crop) layoutCropper(); });
 
   // mode: 'idle' | 'loading' | 'done' | 'error'
+  /* ---------- check before plotting ---------- */
+  const ocrReview = $('ocrReview'), ocrEdit = $('ocrEdit'), ocrChips = $('ocrChips'), ocrEditErr = $('ocrEditErr');
+
+  function openReview(expr) {
+    ocrEdit.value = expr;
+    ocrEditErr.textContent = '';
+    ocrReview.hidden = false;
+    fitInput(ocrEdit);
+    renderChips();
+    ocrReview.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function closeReview() {
+    ocrReview.hidden = true;
+    ocrChips.textContent = '';
+  }
+
+  // one-tap swaps for letters that look alike in handwriting (b↔d, c↔e)
+  function renderChips() {
+    ocrChips.textContent = '';
+    const ocr = window.MathOCR;
+    const list = ocr && ocr.suggestions ? ocr.suggestions(ocrEdit.value) : [];
+    if (!list.length) return;
+    const label = document.createElement('div');
+    label.className = 'ocr-chips-label';
+    label.textContent = 'אותיות שקל להתבלבל ביניהן בכתב יד – הקישו כדי להחליף:';
+    ocrChips.appendChild(label);
+    for (const sug of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ocr-chip';
+      const from = document.createElement('span'); from.className = 'ltr'; from.dir = 'ltr'; from.textContent = sug.from;
+      const to = document.createElement('span'); to.className = 'ltr'; to.dir = 'ltr'; to.textContent = sug.to;
+      b.append('החלף ', from, ' ב-', to);
+      if (sug.of > 1) b.append(` (${ORDINAL[sug.nth] || sug.nth} מתוך ${sug.of})`);
+      b.addEventListener('click', () => {
+        const v = ocrEdit.value;
+        ocrEdit.value = v.slice(0, sug.index) + sug.to + v.slice(sug.index + 1);
+        ocrEditErr.textContent = '';
+        renderChips();
+      });
+      ocrChips.appendChild(b);
+    }
+  }
+  const ORDINAL = { 1: 'הראשון', 2: 'השני', 3: 'השלישי', 4: 'הרביעי', 5: 'החמישי', 6: 'השישי' };
+
+  function plotReviewed() {
+    let norm;
+    try { norm = NZ.normalize(ocrEdit.value); }
+    catch (e) { ocrEditErr.textContent = e.userFacing ? e.message : 'הביטוי אינו תקין'; return; }
+    if (!norm) { ocrEditErr.textContent = 'השדה ריק'; return; }
+    const expr = ocrEdit.value.trim();
+    let fn = state.fns.find(f => !f.expr.trim());
+    if (fn) setExprOnRow(fn, expr); else fn = addFunction(expr);
+    if (!fn.visible) { fn.visible = true; fn.el.classList.remove('hidden'); }
+    syncParams(); scheduleRender(); save();
+    closeReview();
+    setOcrUI('idle');
+    fn.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const params = fn.params.map(glyph);
+    if (fn.error) toast('הביטוי דורש תיקון קטן – אפשר לערוך אותו בשדה', true);
+    else toast(params.length ? `הפונקציה שורטטה · נוצרו סליידרים: \u2066${params.join(', ')}\u2069` : 'הפונקציה שורטטה');
+  }
+
+  ocrEdit.addEventListener('input', () => {
+    if (/[\r\n]/.test(ocrEdit.value)) ocrEdit.value = ocrEdit.value.replace(/[\r\n]+/g, ' ');
+    fitInput(ocrEdit);
+    ocrEditErr.textContent = '';
+    renderChips();
+  });
+  ocrEdit.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); plotReviewed(); } });
+  $('ocrPlot').addEventListener('click', plotReviewed);
+  $('ocrCancel').addEventListener('click', () => { closeReview(); setOcrUI('idle'); });
+
   function setOcrUI(mode, text, preview, sub) {
     if (preview) ocrThumb.src = preview;
     ocrText.textContent = text || '';
@@ -2003,6 +2142,7 @@
     if (ocrBusy) { toast('כבר מזהה תמונה – רגע אחד…'); return; }
     if (file.type && !file.type.startsWith('image/')) { toast('יש לבחור קובץ תמונה', true); return; }
     ocrBusy = true;
+    closeReview();                                            // a new picture replaces the one waiting for a check
     const gen = ++ocrGen;
     const stale = () => gen !== ocrGen;
     let payload = null, im = null;
@@ -2056,24 +2196,12 @@
       catch (e) { throw errorWith(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${result.latex.slice(0, 200)}`); }
       if (!norm) throw errorWith('לא זוהתה פונקציה בתמונה', `LaTeX: ${result.latex.slice(0, 200)}`);
       const expr = ocr.tidyParens(norm.display);
-      let fn = state.fns.find(f => !f.expr.trim());
-      if (fn) setExprOnRow(fn, expr); else fn = addFunction(expr);
-      if (!fn.visible) { fn.visible = true; fn.el.classList.remove('hidden'); }
-      syncParams(); scheduleRender(); save();
-      fn.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 
-      const params = fn.params.map(glyph);
+      // 5. show it for a check before plotting (the picture the model read stays next to it)
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       const cleanNote = result.photo ? ' · צללים ורקע נוקו' : '';
-      setOcrUI('done', 'זוהתה הפונקציה: ', result.preview || payload.preview, `${what} · ${secs} שניות · זוהה על המכשיר${cleanNote}`);
-      const exprEl = document.createElement('span');          // math stays left-to-right inside the Hebrew line
-      exprEl.className = 'ltr';
-      exprEl.dir = 'ltr';
-      exprEl.textContent = expr;
-      ocrText.appendChild(exprEl);
-      if (fn.error) toast('הביטוי שזוהה דורש תיקון קטן – אפשר לערוך אותו בשדה', true);
-      else toast(params.length ? `הפונקציה שורטטה · נוצרו סליידרים: ${params.join(', ')}` : 'הפונקציה זוהתה ושורטטה');
-      setTimeout(() => { if (!ocrBusy && gen === ocrGen) setOcrUI('idle'); }, 8000);
+      setOcrUI('done', 'זוהתה פונקציה – בדקו ואשרו', result.preview || payload.preview, `${what} · ${secs} שניות · זוהה על המכשיר${cleanNote}`);
+      openReview(expr);
     } catch (err) {
       if (stale()) return;
       // keep the exact reason on screen (until the next attempt) so it can be read / reported
@@ -2138,6 +2266,7 @@
     // 2. remove every function row
     for (const fn of state.fns) fn.el.remove();
     state.fns = [];
+    closeReview();
     state.nextId = 1;
 
     // 3. points of interest and any open label / tooltip
