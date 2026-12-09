@@ -13,13 +13,20 @@
 //           preview = data URL of the cleaned black-and-white picture the model read
 //           photo   = true when the picture was treated as a camera photo (shadows removed, black-and-white)
 //   MathOCR.tidyParens(text)              -> removes parentheses that change nothing
+//   MathOCR.suggestions(text)             -> look-alike letters to offer as one-tap swaps (b↔d, c↔e)
 //   MathOCR.state                         -> 'idle' | 'loading' | 'ready' | 'error'
 //
 // Loaded from index.html with:  <script type="module" src="./js/ocr/math-ocr.js"></script>
 
-import { OCR_CONFIG as C } from './config.js';
-import { cleanPhoto } from './preprocess.js';
-import { latexToExpression, tidyParens } from './latex-to-expression.js';
+// ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
+// When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
+// and OCR_FILES_VERSION + the <script src> in index.html.
+import { OCR_CONFIG as C } from './config.js?v=20261209c';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261209c';
+import { latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261209c';
+import { fractionParts, replaceMainFrac } from './fraction-split.js?v=20261209c';
+
+export const VERSION = '20261209c';
 
 let worker = null;
 let state = 'idle';
@@ -63,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261209c', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -183,6 +190,39 @@ function checkLatex(rawLatex, validate) {
   return { latex, cleaned: conv.cleaned, plain: conv.plain };
 }
 
+// model output for a part of a picture (a numerator or a denominator) -> LaTeX, or null if unusable
+function partLatex(raw) {
+  const t = String(raw || '').trim().replace(/(?:\s*(?:\\[,;:!]|\\q?quad|[.,;:]))+$/, '').trim();
+  if (!t || /=/.test(t) || TABLE_LIKE.test(t) || /(\S)(?:\s*\1){19,}/.test(t)) return null;
+  return t;
+}
+
+/**
+ * In a big fraction (ax²+bx+c over ax²+dx+e) the model tends to copy the numerator into the denominator.
+ * Reading each of them as a separate picture avoids it. Returns { ok, ms } or null (keep the first reading).
+ */
+async function readFractionParts(canvas, latex, validate) {
+  const base = stackToFrac(latex);
+  if (!/\\d?frac/.test(base)) return null;
+  const parts = fractionParts(canvas);
+  if (!parts) return null;
+  try {
+    const top = await runModel(parts.top);
+    const bottom = await runModel(parts.bottom);
+    let t = partLatex(top.latex), b = partLatex(bottom.latex);
+    if (!t || !b) return null;
+    // b/d and e/c by their shape in the picture (the model mixes them up in handwriting)
+    t = fixLetters(parts.top, t).latex;
+    b = fixLetters(parts.bottom, b).latex;
+    const joined = replaceMainFrac(base, t, b);
+    if (!joined) return null;
+    return { ok: checkLatex(joined, validate), ms: (top.ms || 0) + (bottom.ms || 0) };
+  } catch (e) {
+    if (!e.userFacing || /זמן/.test(e.message)) throw e;   // engine failure: report it
+    return null;                                             // the parts did not read well: keep the first reading
+  }
+}
+
 /**
  * Picture -> plottable expression.
  * Tries up to three cleanings of the picture, in order, and returns the first one the model reads as a
@@ -209,9 +249,14 @@ export async function recognize(source, opts = {}) {
     try {
       const result = await runModel(cleaned.canvas);
       totalMs += result.ms || 0;
-      const latex = String(result.latex || '');
+      let latex = String(result.latex || '');
+      // one line (no fraction, no rows): b/d and e/c by their shape in the picture
+      if (!/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
       const ok = checkLatex(latex, opts.validate);
       const found = { ...ok, preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
+      // a big fraction: read the numerator and the denominator again, each on its own
+      const split = await readFractionParts(cleaned.canvas, latex, opts.validate);
+      if (split) { totalMs += split.ms; return { ...found, ...split.ok, ms: totalMs, split: true }; }
       // read as a table (a fraction drawn as rows, or notebook lines): usable, but another cleaning
       // often gives a plain reading – keep this one in reserve and try the next cleaning
       if (TABLE_LIKE.test(latex) && k < variants.length - 1) { fallback = fallback || found; continue; }
@@ -227,7 +272,7 @@ export async function recognize(source, opts = {}) {
 }
 
 export const MathOCR = {
-  isSupported, isCached, load, recognize, tidyParens,
+  version: VERSION, isSupported, isCached, load, recognize, tidyParens, suggestions: lookalikeSuggestions,
   get state() { return state; },
   config: C,
 };

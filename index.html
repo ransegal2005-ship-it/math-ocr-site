@@ -560,7 +560,7 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js"></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261209c"></script>
 <script>
 (() => {
   'use strict';
@@ -1868,23 +1868,39 @@
     error: 'מנוע הזיהוי לא נטען. אפשר לנסות שוב.',
     unsupported: 'הדפדפן הזה לא תומך בזיהוי מקומי. אפשר להקליד את הפונקציה.',
   };
+  let versionMsg = '';                 // set when the js/ocr files are older than this page
   function setEngineUI(mode, text) {
+    if (versionMsg) { mode = 'error'; text = versionMsg; }          // old js/ocr files: keep saying so
     ocrEngine.classList.toggle('ready', mode === 'ready' || mode === 'cached');
     ocrEngine.classList.toggle('loading', mode === 'loading');
     ocrEngine.classList.toggle('error', mode === 'error' || mode === 'unsupported');
     ocrEngineText.textContent = text || ENGINE_TEXT[mode] || '';
-    ocrPreload.hidden = !(mode === 'idle' || mode === 'error');
+    ocrPreload.hidden = !!versionMsg || !(mode === 'idle' || mode === 'error');
     ocrPreload.textContent = mode === 'error' ? 'נסו שוב' : 'הורדה מראש (כ-150MB)';
   }
   const mb = (n) => `${Math.round(n / 1e6)}MB`;
 
   // the module is a <script type="module">: it may arrive a moment after this script
+  // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
+  const OCR_FILES_VERSION = '20261209c';
+
   function getOcr() {
-    if (window.MathOCR) return Promise.resolve(window.MathOCR);
-    return new Promise((resolve, reject) => {
+    const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(errorWith('קובץ מודול הזיהוי לא נטען (js/ocr/math-ocr.js).', 'module timeout')), 15000);
       window.addEventListener('mathocr:ready', () => { clearTimeout(t); resolve(window.MathOCR); }, { once: true });
     });
+    return p.then(checkOcrVersion);
+  }
+
+  // index.html is new but the files in js/ocr are old (not all files were uploaded): say so clearly
+  function checkOcrVersion(ocr) {
+    if (ocr.version !== OCR_FILES_VERSION && !versionMsg) {
+      versionMsg = 'קובצי הזיהוי באתר (התיקייה js/ocr) ישנים מהעמוד. העלו את כל הקבצים מה-ZIP לתיקייה js/ocr.';
+      setEngineUI('error');
+      toast(versionMsg, true);
+      console.warn('[MathOCR] js/ocr version', ocr.version || '(none)', '- index.html expects', OCR_FILES_VERSION);
+    }
+    return ocr;
   }
 
   /** starts loading the engine (once); onProgress gets { loaded, total, percent } */
@@ -2068,7 +2084,9 @@
     if (!list.length) return;
     const label = document.createElement('div');
     label.className = 'ocr-chips-label';
-    label.textContent = 'אותיות שקל להתבלבל ביניהן בכתב יד – הקישו כדי להחליף:';
+    label.textContent = list.some(x => x.same)
+      ? 'המונה והמכנה יצאו זהים – כנראה המודל העתיק את המונה. בדקו את המכנה והקישו כדי להחליף:'
+      : 'אותיות שקל להתבלבל ביניהן בכתב יד – הקישו כדי להחליף:';
     ocrChips.appendChild(label);
     for (const sug of list) {
       const b = document.createElement('button');
@@ -2077,7 +2095,8 @@
       const from = document.createElement('span'); from.className = 'ltr'; from.dir = 'ltr'; from.textContent = sug.from;
       const to = document.createElement('span'); to.className = 'ltr'; to.dir = 'ltr'; to.textContent = sug.to;
       b.append('החלף ', from, ' ב-', to);
-      if (sug.of > 1) b.append(` (${ORDINAL[sug.nth] || sug.nth} מתוך ${sug.of})`);
+      if (sug.same) b.append(' במכנה');
+      else if (sug.of > 1) b.append(` (${ORDINAL[sug.nth] || sug.nth} מתוך ${sug.of})`);
       b.addEventListener('click', () => {
         const v = ocrEdit.value;
         ocrEdit.value = v.slice(0, sug.index) + sug.to + v.slice(sug.index + 1);

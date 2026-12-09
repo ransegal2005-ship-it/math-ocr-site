@@ -37,6 +37,8 @@ export function cleanModelLatex(raw) {
 
   s = s.replace(/\\operatorname\*/g, '\\operatorname');
 
+  s = fixLookalikes(s);
+
   // frequent misreads in a function of x
   s = s.replace(/(^|[^A-Za-z\\])I(?![A-Za-z])/g, '$11');           // I -> 1
   s = s.replace(/(\d)O/g, '$10').replace(/O(\d)/g, '0$1');           // 1O -> 10, O5 -> 05
@@ -73,6 +75,102 @@ export function stackToFrac(latex) {
     s = s.slice(0, m.index) + rep + s.slice(m.index + m[0].length);
   }
   return s;
+}
+
+/**
+ * Handwriting look-alikes, fixed by their place in a school function (LaTeX already joined, no spaces).
+ *   function names:  eos(x) -> \cos(x)   s1n x -> \sin x   1n(x) / In(x) -> \ln(x)   1og(x) -> \log(x)
+ *   context:         c^{x} -> e^{x} (a base raised to x is Euler's e)   b(x)= at the start -> f(x)=
+ *   by position:     \times with no x in the formula, or before ^ -> x  ("2\times^{2}" -> "2x^{2}")
+ *                    a lone l or | next to digits / signs -> 1        ("x+l" -> "x+1")
+ *                    z next to digits or x, or as an exponent -> 2     ("zx" -> "2x", "x^{z}" -> "x^{2}")
+ *                    s next to digits, or as an exponent -> 5          ("3s2" -> "352", "x^{s}" -> "x^{5}")
+ *                    b between digits -> 6                             ("1b" stays, "1b2" -> "162")
+ * b/d and c/e as parameters cannot be decided from the text alone: the picture decides them
+ * (letter-check in preprocess.js), and the person confirms them on the screen before plotting.
+ */
+export function fixLookalikes(latex) {
+  let s = String(latex);
+  const NOT_WORD = '(?<![\\\\A-Za-z])';                               // not inside a \command or a word
+  const ARG = '(?=\\s*(?:\\(|\\\\left|\\{|x|\\\\))';                   // followed by its argument
+  const fn = (spellings, name) => { s = s.replace(new RegExp(`${NOT_WORD}(?:${spellings})${ARG}`, 'g'), `\\${name} `); };
+  fn('eos|e0s|c0s|eo5|co5|cas', 'cos');
+  fn('s1n|5in|sln|5ln|s\\|n|s1h', 'sin');
+  fn('t4n|lan|fan', 'tan');
+  fn('1og|l0g|Iog|1o9|lo9', 'log');
+  fn('1n|In|\\|n', 'ln');
+  s = s.replace(/\\(cos|sin|tan|log|ln) (?=[^A-Za-z])/g, '\\$1');    // "\cos (x)" -> "\cos(x)"
+
+  // a letter raised to a power with x in it, read as c: it is e (e^x, e^{2x})
+  s = s.replace(new RegExp(`${NOT_WORD}c(?=\\^(?:x|\\{[^{}]*x))`, 'g'), 'e');
+
+  // "b(x) =" (or any other single letter) at the start: the name of the function is f
+  s = s.replace(/^((?:\\mathrm\{)?)\s*(?![fghy])[A-Za-z]\s*\(\s*x\s*\)\s*=/, '$1f(x)=');
+
+  // × written for x
+  const hasX = /x/.test(s.replace(/\\[A-Za-z]+/g, ' '));
+  s = s.replace(/\\times(?=\s*\^)/g, 'x');
+  if (!hasX) s = s.replace(/\\times/g, 'x');
+
+  // l and | standing alone (not a word, not |x| absolute value pairs) -> 1
+  s = s.replace(new RegExp(`${NOT_WORD}l(?![A-Za-z])`, 'g'), '1');
+  if ((s.match(/\|/g) || []).length % 2 === 1) s = s.replace(/\|(?=\d)|(?<=\d)\|/, '1');
+
+  if (hasX) {
+    // z and s as exponents, or glued to digits / x -> 2 and 5
+    s = s.replace(/\^\{?z\}?/g, '^{2}').replace(/\^\{?s\}?/g, '^{5}');
+    s = s.replace(new RegExp(`${NOT_WORD}z(?=\\d|x)`, 'g'), '2').replace(/(?<=\d)z(?![A-Za-z])/g, '2');
+  }
+  s = s.replace(new RegExp(`(?<=\\d)s(?![A-Za-z])|${NOT_WORD}s(?=\\d)`, 'g'), '5');
+  s = s.replace(/(?<=\d)b(?=\d)/g, '6');
+  return s;
+}
+
+/**
+ * Letters on the screen that are often mixed up in handwriting, for one-tap swap buttons.
+ * @param {string} expr  the expression as shown ("a*x^2 + b*x + c")
+ * @returns {{ index: number, from: string, to: string, nth: number, of: number, same?: boolean }[]}  at most 6
+ *          same: true = a letter of a denominator that came out exactly like its numerator (suspicious)
+ */
+export function lookalikeSuggestions(expr) {
+  const SWAP = { b: 'd', d: 'b', c: 'e', e: 'c' };
+  const s = String(expr || '');
+  const found = [];
+  const re = /(?<![A-Za-z])([bcde])(?![A-Za-z])/g;
+  let m;
+  while ((m = re.exec(s))) found.push({ index: m.index, from: m[1], to: SWAP[m[1]] });
+  // e^x is (almost always) Euler's number: no button for it
+  let out = found.filter(f => !(f.from === 'e' && s[f.index + 1] === '^'));
+  const count = {};
+  for (const f of out) count[f.from] = (count[f.from] || 0) + 1;
+  const seen = {};
+  out = out.map(f => ({ ...f, nth: (seen[f.from] = (seen[f.from] || 0) + 1), of: count[f.from] }));
+  // numerator and denominator exactly alike ((ax^2+bx+c)/(ax^2+bx+c)): the model most likely copied the
+  // numerator into the denominator, so the denominator's letters come first
+  const slash = sameFractionParts(s);
+  if (slash >= 0) {
+    out = out.filter(f => f.index > slash).map(f => ({ ...f, same: true })).concat(out.filter(f => f.index < slash));
+  }
+  return out.slice(0, 6);
+}
+
+// index of the "/" of a fraction whose two sides are the same text, or -1
+function sameFractionParts(s) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === '/' && s[i - 1] === ')' && s[i + 1] === '(') {
+      // the group just before and the group just after
+      let j = i - 1, d = 0;
+      for (; j >= 0; j--) { if (s[j] === ')') d++; else if (s[j] === '(' && --d === 0) break; }
+      let k = i + 1; d = 0;
+      for (; k < s.length; k++) { if (s[k] === '(') d++; else if (s[k] === ')' && --d === 0) break; }
+      if (j >= 0 && k < s.length && s.slice(j, i) === s.slice(i + 1, k + 1) && /[A-Za-z]/.test(s.slice(j, i))) return i;
+    }
+  }
+  return -1;
 }
 
 /* ---------- LaTeX (from the local model) -> plain expression the normalizer understands ---------- */
@@ -230,6 +328,23 @@ const LATEX = (() => {
           s = s.slice(0, i) + s.slice(i + 1, m[i]) + s.slice(m[i] + 1);
           m = matchParens(s);
         }
+      }
+      // a product / quotient in parentheses inside a sum: "((a)/(b)) + 3" -> "(a)/(b) + 3"
+      m = matchParens(s);
+      for (let i = 0; i < s.length; i++) {
+        if (s[i] !== '(' || m[i] === -1) continue;
+        const j = m[i];
+        const prev = s.slice(0, i).trimEnd().slice(-1), next = s.slice(j + 1).trimStart()[0];
+        if (!['', '(', '+', '-', '=', ','].includes(prev) || ![undefined, ')', '+', '-', ','].includes(next)) continue;
+        let depth = 0, sum = false;
+        for (let k = i + 1; k < j && !sum; k++) {
+          if (s[k] === '(') depth++;
+          else if (s[k] === ')') depth--;
+          else if (depth === 0 && (s[k] === '+' || s[k] === '-')) sum = true;
+        }
+        if (sum || j === i + 1) continue;
+        s = s.slice(0, i) + s.slice(i + 1, j) + s.slice(j + 1);
+        m = matchParens(s);
       }
       // (whole expression) -> whole expression
       m = matchParens(s);
