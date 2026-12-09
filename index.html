@@ -1,0 +1,2235 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>מחשבון גרפי – שרטוט פונקציות</title>
+<meta name="description" content="מחשבון גרפי אינטראקטיבי: שרטוט פונקציות עם פרמטרים וסליידרים, נקודות קיצון, חיתוכים וזיהוי פונקציה מתמונה.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mathjs@15.3.0/lib/browser/math.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@3.7.0/plotly.min.js" charset="utf-8"></script>
+<style>
+  :root{
+    --bg:#f4f5f8;
+    --panel:#ffffff;
+    --ink:#1d2330;
+    --ink-2:#4a5263;
+    --ink-3:#8a91a1;
+    --line:#e5e7ee;
+    --line-2:#eff1f5;
+    --accent:#2f5bea;
+    --accent-ink:#ffffff;
+    --accent-soft:#eaf0ff;
+    --poi:#8e939d;
+    --danger:#d23c3c;
+    --radius:12px;
+    --sidebar:380px;
+    --mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --shadow:0 1px 2px rgba(16,24,40,.06), 0 4px 14px rgba(16,24,40,.06);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font-family:"Rubik", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    color:var(--ink);background:var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  .app{
+    display:grid;
+    grid-template-columns:var(--sidebar) 1fr;
+    height:100vh;height:100dvh;
+  }
+
+  /* ---------- Sidebar ---------- */
+  .panel{
+    background:var(--panel);
+    border-inline-end:1px solid var(--line);
+    display:flex;flex-direction:column;
+    min-height:0;
+  }
+  .brand{
+    display:flex;align-items:center;gap:10px;
+    padding:16px 18px 14px;border-bottom:1px solid var(--line);
+  }
+  .brand-mark{
+    width:34px;height:34px;border-radius:9px;background:var(--ink);
+    display:grid;place-items:center;flex:none;
+  }
+  .brand h1{font-size:17px;font-weight:600;margin:0;line-height:1.2}
+  .brand p{font-size:12.5px;color:var(--ink-3);margin:2px 0 0}
+  .btn-clear{
+    margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:6px;
+    height:36px;padding:0 13px;border-radius:9px;border:1px solid #f0c9c9;background:#fff5f5;
+    color:#b42b2b;font-size:14px;font-weight:500;transition:background .12s, border-color .12s, transform .05s;
+  }
+  .btn-clear:hover{background:#ffe9e9;border-color:#e6a9a9}
+  .btn-clear:active{transform:translateY(1px)}
+  .btn-clear:focus-visible{outline:2px solid #e06666;outline-offset:2px}
+  .clear-confirm{
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    margin:10px 14px 0;padding:10px 12px;border-radius:var(--radius);
+    background:#fff5f5;border:1px solid #f0c9c9;font-size:13.5px;color:#7a1f1f;
+    animation:pop .14s ease-out;
+  }
+  .clear-confirm[hidden]{display:none}
+  .clear-confirm span{flex:1;min-width:150px}
+  .clear-confirm .btn{height:32px;font-size:13px;padding:0 12px}
+  .btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .btn.danger:hover{background:#bb3030}
+  @keyframes pop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+
+  .scroll{flex:1;overflow-y:auto;min-height:0;overscroll-behavior:contain}
+
+  /* OCR card */
+  .ocr{
+    margin:14px 14px 6px;padding:12px;
+    border:1.5px dashed #cdd3e0;border-radius:var(--radius);
+    background:#fafbfd;position:relative;transition:border-color .15s, background .15s;
+  }
+  .ocr.drag{border-color:var(--accent);background:var(--accent-soft)}
+  .ocr-title{font-size:13px;font-weight:500;color:var(--ink-2);margin:0 0 9px;display:flex;align-items:center;gap:6px}
+  .ocr-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    height:38px;padding:0 12px;border-radius:9px;border:1px solid var(--line);
+    background:#fff;font-size:14px;font-weight:500;transition:background .12s, border-color .12s, transform .05s;
+  }
+  .btn:hover{background:#f6f7fa;border-color:#d7dbe4}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .btn.primary:hover{background:#2850d6}
+  .btn[disabled]{opacity:.55;pointer-events:none}
+  .ocr-hint{font-size:11.5px;color:var(--ink-3);margin:8px 0 0}
+  /* local OCR engine: status line + first-download progress */
+  .ocr-engine{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);margin:6px 0 0}
+  .ocr-engine .dot{width:7px;height:7px;border-radius:50%;background:#c3c8d2;flex:none}
+  .ocr-engine.ready .dot{background:#388c46}
+  .ocr-engine.loading .dot{background:var(--accent);animation:pulse 1s ease-in-out infinite}
+  .ocr-engine.error .dot{background:#c74440}
+  .ocr-engine .link{background:none;border:0;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}
+  .ocr-engine .link[hidden]{display:none}
+  @keyframes pulse{50%{opacity:.35}}
+  .ocr-progress{height:4px;border-radius:2px;background:var(--line-2);overflow:hidden;margin-top:6px}
+  .ocr-progress[hidden]{display:none}
+  .ocr-progress > i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+  /* math is always left-to-right inside the Hebrew interface */
+  .ltr{direction:ltr;unicode-bidi:isolate;font-family:var(--mono)}
+  .ocr-status{
+    display:none;align-items:center;gap:10px;margin-top:10px;padding:8px;
+    background:#fff;border:1px solid var(--line);border-radius:9px;
+  }
+  .ocr-status.show{display:flex}
+  .ocr-status img{width:64px;height:46px;object-fit:contain;border-radius:6px;flex:none;background:#fff;border:1px solid var(--line-2)}
+  .ocr-status .txt{font-size:13px;color:var(--ink-2);flex:1;min-width:0;word-break:break-word}
+  .ocr-status .txt b{font-weight:500;color:var(--ink)}
+  .ocr-status .sub{font-size:11.5px;color:var(--ink-3);margin-top:3px;line-height:1.45}
+  .ocr-status .sub:empty{display:none}
+  .ocr-status.error{border-color:#f0c9c9;background:#fff5f5}
+  .ocr-status.error .txt b{color:#a12a2a}
+  .ocr-status.error .sub{color:#9b4a4a;font-family:var(--mono);direction:ltr;text-align:left;unicode-bidi:isolate}
+  .ocr.busy .ocr-buttons{cursor:progress}
+  .spinner{
+    width:18px;height:18px;border-radius:50%;flex:none;
+    border:2.5px solid var(--accent-soft);border-top-color:var(--accent);
+    animation:spin .8s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* Sections */
+  .section-label{
+    font-size:11.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em;
+    margin:14px 18px 6px;display:flex;justify-content:space-between;align-items:center;
+  }
+
+  /* Function rows */
+  .fn-list{border-top:1px solid var(--line)}
+  .fn{border-bottom:1px solid var(--line);position:relative;background:#fff;transition:background .15s}
+  .fn:focus-within{background:#fbfcff}
+  .fn::before{
+    content:"";position:absolute;inset-block:0;inset-inline-start:0;width:3px;background:var(--c);opacity:0;transition:opacity .15s;
+  }
+  .fn:focus-within::before{opacity:1}
+  .fn-head{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 8px}
+  .fn-swatch{
+    width:26px;height:26px;border-radius:50%;flex:none;border:none;padding:0;background:transparent;
+    display:grid;place-items:center;
+  }
+  .fn-swatch span{
+    width:18px;height:18px;border-radius:50%;background:var(--c);border:2.5px solid var(--c);
+    transition:background .15s;
+  }
+  .fn.hidden .fn-swatch span{background:#fff}
+  .fn-expr{flex:1;display:flex;align-items:center;gap:6px;min-width:0;direction:ltr}
+  .fn-name{font-family:var(--mono);font-size:14px;color:var(--ink-3);white-space:nowrap;flex:none}
+  .fn-name sub{font-size:10px}
+  .fn-input{
+    flex:1;min-width:0;border:none;outline:none;background:transparent;
+    font-family:var(--mono);font-size:16px;color:var(--ink);padding:6px 0;direction:ltr;text-align:left;
+  }
+  .fn-input::placeholder{color:#b8bdc9}
+  .fn.hidden .fn-input{color:var(--ink-3)}
+  .fn-del{
+    width:30px;height:30px;border-radius:8px;border:none;background:transparent;color:var(--ink-3);
+    display:grid;place-items:center;flex:none;opacity:.7;
+  }
+  .fn-del:hover{background:#fdecec;color:var(--danger);opacity:1}
+  .fn-msg{display:none;font-size:12.5px;padding:0 16px 8px 44px}
+  .fn-msg.show{display:block}
+  .fn-msg.error{color:var(--danger)}
+  .fn-msg.note{color:var(--ink-3)}
+  .fn-points{list-style:none;margin:0;padding:0 12px 10px 12px;display:none;flex-direction:column;gap:3px}
+  .fn-points.show{display:flex}
+  .pt{
+    display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;
+    font-size:12.5px;color:var(--ink-2);cursor:pointer;border:1px solid transparent;
+    transition:background .12s, border-color .12s;
+  }
+  .pt:hover{background:var(--line-2)}
+  .pt.pinned{background:#f0f1f4;border-color:#d5d8df}
+  .pt-badge{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--ink)}
+  .pt-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--poi);box-shadow:0 0 0 1.5px #fff, 0 0 0 2.5px #d0d3da}
+  .pt-coord{font-family:var(--mono);direction:ltr;unicode-bidi:isolate;margin-inline-start:auto;color:var(--ink);font-size:12.5px}
+  .pt-note{font-size:11.5px;color:var(--ink-3);padding:2px 8px}
+
+  .add-row{padding:10px 14px}
+  .add-row .btn{width:100%;border-style:dashed;color:var(--ink-2)}
+
+  /* Parameter sliders */
+  .params{display:flex;flex-direction:column;gap:8px;padding:0 14px}
+  .param{
+    border:1px solid var(--line);border-radius:var(--radius);padding:9px 10px 8px;background:#fff;
+  }
+  .param-top{display:flex;align-items:center;gap:8px}
+  .param-eq{display:flex;align-items:center;gap:6px;direction:ltr;font-family:var(--mono);font-size:15px;flex:1;min-width:0}
+  .param-name{font-weight:500;color:var(--ink)}
+  .param-val{
+    width:100%;min-width:0;flex:1;border:1px solid transparent;border-radius:6px;padding:3px 6px;
+    font-family:var(--mono);font-size:15px;color:var(--ink);background:var(--line-2);direction:ltr;
+  }
+  .param-val:focus{outline:none;border-color:var(--accent);background:#fff}
+  .param-play{
+    width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:#fff;flex:none;
+    display:grid;place-items:center;color:var(--ink-2);
+  }
+  .param-play:hover{border-color:var(--accent);color:var(--accent)}
+  .param-play.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .param-range{display:flex;align-items:center;gap:6px;direction:ltr;margin-top:6px}
+  .param-range input[type=number]{
+    width:46px;border:none;background:transparent;font-family:var(--mono);font-size:11.5px;color:var(--ink-3);
+    padding:2px 0;text-align:center;-moz-appearance:textfield;
+  }
+  .param-range input[type=number]::-webkit-inner-spin-button{display:none}
+  .param-range input[type=number]:focus{outline:1px solid var(--accent);border-radius:4px;color:var(--ink)}
+  .param-slider{flex:1;min-width:0;accent-color:var(--accent);height:22px}
+
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 4px}
+  .chip{
+    font-family:var(--mono);font-size:12.5px;direction:ltr;
+    padding:5px 9px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink-2);
+  }
+  .chip:hover{border-color:var(--accent);color:var(--accent)}
+
+  .settings{padding:6px 18px 4px;display:flex;flex-direction:column;gap:8px}
+  .toggle{display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--ink-2);cursor:pointer;user-select:none}
+  .toggle input{width:16px;height:16px;accent-color:var(--accent);margin:0}
+
+  details.help{margin:10px 14px 18px;border:1px solid var(--line);border-radius:var(--radius);background:#fafbfd}
+  details.help summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:500;color:var(--ink-2);list-style:none}
+  details.help summary::-webkit-details-marker{display:none}
+  details.help summary::after{content:"＋";float:left;color:var(--ink-3)}
+  details.help[open] summary::after{content:"－"}
+  .help-body{padding:0 12px 12px;font-size:12.5px;color:var(--ink-2);line-height:1.7}
+  .help-body table{width:100%;border-collapse:collapse}
+  .help-body td{padding:3px 0;border-bottom:1px solid var(--line-2)}
+  .help-body code{font-family:var(--mono);direction:ltr;unicode-bidi:isolate;background:#fff;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12px}
+
+  /* ---------- Graph stage ---------- */
+  .stage{position:relative;min-width:0;min-height:0;background:#fff;overflow:hidden}
+  /* mobile: the graph handles pinch / drag itself – the browser must not zoom or scroll the page */
+  .stage, #plot, #plot *{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  /* the single coordinate label (only one exists, so two labels can never show at once) */
+  .poi-label{
+    position:absolute;z-index:4;pointer-events:none;display:none;
+    background:rgba(255,255,255,.97);border:1px solid #c9ccd3;border-radius:8px;padding:5px 9px;
+    box-shadow:0 2px 10px rgba(16,24,40,.12);white-space:nowrap;text-align:center;line-height:1.35;
+  }
+  .poi-label.show{display:block}
+  .poi-label .c{display:block;font-family:var(--mono);font-weight:600;font-size:13px;direction:ltr;unicode-bidi:isolate;color:var(--ink)}
+  .poi-label .t{display:block;font-size:11px;color:#6b7280}
+  #plot{position:absolute;inset:0;direction:ltr} /* SVG text measuring must not inherit RTL */
+  /* Desmos-style axis numbers, drawn along the axes and kept on screen */
+  .axis-labels{position:absolute;inset:0;pointer-events:none;z-index:3;direction:ltr}
+  .tk{
+    position:absolute;font-size:12px;line-height:1;color:#2b2f38;white-space:nowrap;font-variant-numeric:tabular-nums;
+    text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff,0 0 1px #fff;
+  }
+  .tk-x{transform:translateX(-50%)}
+  .tk-yr{transform:translate(-100%,-50%)}
+  .tk-yl{transform:translateY(-50%)}
+  .tk-o{transform:translate(-100%,0)}
+  .zoom{
+    position:absolute;top:14px;right:14px;display:flex;flex-direction:column;
+    background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden;z-index:5;
+  }
+  .zoom button{width:38px;height:38px;border:none;background:#fff;display:grid;place-items:center;color:var(--ink-2)}
+  .zoom button:hover{background:#f3f5f9;color:var(--ink)}
+  .zoom button + button{border-top:1px solid var(--line)}
+  .readout{
+    position:absolute;bottom:12px;left:14px;z-index:5;
+    font-family:var(--mono);font-size:12.5px;direction:ltr;color:var(--ink-2);
+    background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:8px;padding:5px 9px;
+    pointer-events:none;opacity:0;transition:opacity .15s;
+  }
+  .readout.show{opacity:1}
+  .stage-hint{
+    position:absolute;bottom:12px;right:14px;z-index:5;font-size:11.5px;color:var(--ink-3);
+    background:rgba(255,255,255,.9);padding:4px 8px;border-radius:7px;pointer-events:none;
+  }
+
+  /* Toast */
+  .toast{
+    position:fixed;bottom:22px;left:50%;transform:translate(-50%, 20px);opacity:0;pointer-events:none;
+    background:#1d2330;color:#fff;font-size:14px;padding:10px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.2);
+    transition:opacity .2s, transform .2s;z-index:50;max-width:min(92vw,520px);text-align:center;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.error{background:var(--danger)}
+
+  /* ---------- crop window ---------- */
+  .crop-modal{
+    position:fixed;inset:0;z-index:100;background:#0f1218;color:#fff;
+    display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);
+  }
+  .crop-modal[hidden]{display:none}
+  .crop-modal:focus{outline:none}
+  .crop-head{display:flex;align-items:flex-start;gap:12px;padding:14px 16px 8px}
+  .crop-head h2{font-size:17px;margin:0 0 3px;font-weight:600}
+  .crop-head p{margin:0;font-size:13px;color:#aab1c0;line-height:1.5}
+  .crop-x{
+    margin-inline-start:auto;width:40px;height:40px;border-radius:10px;border:1px solid #2c3240;
+    background:#1a1f29;color:#dfe3ea;display:grid;place-items:center;flex:none;
+  }
+  .crop-x:hover{background:#232936}
+  .crop-stage{
+    flex:1;min-height:0;position:relative;display:grid;place-items:center;padding:12px 16px;
+    overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair;direction:ltr;
+  }
+  .crop-wrap{position:relative;line-height:0}
+  #cropCanvas{display:block;border-radius:4px}
+  .crop-sel{
+    position:absolute;border:2px solid #fff;border-radius:3px;cursor:move;
+    box-shadow:0 0 0 9999px rgba(8,10,14,.62);
+    background-image:linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35)),linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35));
+    background-size:1px 100%,100% 1px;background-position:50% 0,0 50%;background-repeat:no-repeat;
+  }
+  .crop-sel[hidden]{display:none}
+  .crop-hint{
+    position:absolute;left:50%;bottom:22px;transform:translateX(-50%);direction:rtl;
+    display:flex;align-items:center;gap:8px;white-space:nowrap;pointer-events:none;
+    background:rgba(20,24,32,.88);border:1px solid #3a4150;color:#fff;font-size:14px;
+    padding:9px 14px;border-radius:999px;box-shadow:0 4px 18px rgba(0,0,0,.35);
+  }
+  .crop-hint[hidden]{display:none}
+  .crop-foot .btn[disabled]{opacity:.45}
+  .crop-sel i{
+    position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;
+    border:3px solid var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.45);
+  }
+  .crop-sel i[data-h=nw]{left:-12px;top:-12px;cursor:nwse-resize}
+  .crop-sel i[data-h=ne]{right:-12px;top:-12px;cursor:nesw-resize}
+  .crop-sel i[data-h=sw]{left:-12px;bottom:-12px;cursor:nesw-resize}
+  .crop-sel i[data-h=se]{right:-12px;bottom:-12px;cursor:nwse-resize}
+  .crop-foot{display:flex;gap:10px;padding:10px 16px 16px;flex-wrap:wrap}
+  .crop-foot .btn{flex:1;height:48px;font-size:15.5px;min-width:150px}
+  .crop-foot .btn.ghost{background:transparent;color:#e6e9ef;border-color:#3a4150}
+  .crop-foot .btn.ghost:hover{background:#1a1f29}
+
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  .js-plotly-plot .plotly .cursor-move{cursor:grab}
+  .js-plotly-plot .plotly .cursor-move:active{cursor:grabbing}
+
+  /* ---------- Mobile ---------- */
+  @media (max-width: 820px){
+    .app{grid-template-columns:1fr;grid-template-rows:52vh 1fr;grid-template-rows:52dvh 1fr}
+    .stage{grid-row:1;border-bottom:1px solid var(--line)}
+    .panel{grid-row:2;border-inline-end:none}
+    .brand{padding:10px 14px}
+    .brand p{display:none}
+    .stage-hint{display:none}
+    .readout{bottom:8px;left:8px}
+    .zoom{top:8px;right:8px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ======== Sidebar ======== -->
+  <aside class="panel" aria-label="רשימת פונקציות">
+    <header class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M3 12h18M12 3v18" stroke="#5d6576" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M3.5 19c3-9 5-12 8.5-7s5.5 2 8.5-7" stroke="#7ea2ff" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+        </svg>
+      </div>
+      <div>
+        <h1>מחשבון גרפי</h1>
+        <p>פונקציות, פרמטרים, נקודות קיצון וזיהוי מתמונה</p>
+      </div>
+      <button type="button" class="btn-clear" id="btnClear" title="מחיקת כל הפונקציות והסליידרים והתחלה מחדש">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        ניקוי
+      </button>
+    </header>
+    <div class="clear-confirm" id="clearConfirm" role="alertdialog" aria-labelledby="clearConfirmText" hidden>
+      <span id="clearConfirmText">למחוק את כל הפונקציות ולהתחיל מחדש?</span>
+      <button type="button" class="btn danger" id="clearYes">כן, נקה הכל</button>
+      <button type="button" class="btn" id="clearNo">ביטול</button>
+    </div>
+
+    <div class="scroll" id="scroll">
+      <!-- OCR -->
+      <section class="ocr" id="ocrCard">
+        <p class="ocr-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 14c1.5-4 3-5 4-2s2.5 2 4-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          זיהוי פונקציה מתמונה
+        </p>
+        <div class="ocr-buttons">
+          <button class="btn primary" id="btnCamera" type="button">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h1.5l1.2-1.8A1 1 0 0 1 9.5 4h5a1 1 0 0 1 .8.4L16.5 6H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12.5" r="3.3" stroke="currentColor" stroke-width="1.8"/></svg>
+            צלם פונקציה
+          </button>
+          <button class="btn" id="btnUpload" type="button">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            העלה תמונה
+          </button>
+        </div>
+        <!-- Camera (opens the rear camera on phones) -->
+        <input type="file" id="fileCamera" accept="image/*" capture="environment" class="sr-only" tabindex="-1">
+        <!-- Gallery / file picker -->
+        <input type="file" id="fileUpload" accept="image/*" class="sr-only" tabindex="-1">
+        <p class="ocr-hint">אפשר גם לגרור לכאן תמונה או להדביק אותה (Ctrl+V).</p>
+        <!-- local recognition engine (runs on this device, see js/ocr/) -->
+        <p class="ocr-engine" id="ocrEngine">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="ocrEngineText">הזיהוי רץ על המכשיר שלכם, בלי שרת.</span>
+          <button type="button" class="link" id="ocrPreload" hidden>הורדה מראש (כ-150MB)</button>
+        </p>
+        <div class="ocr-status" id="ocrStatus" role="status" aria-live="polite">
+          <img id="ocrThumb" alt="">
+          <div class="txt"><b id="ocrText">מזהה משוואה...</b><div class="sub" id="ocrSub"></div>
+            <div class="ocr-progress" id="ocrProgress" hidden><i id="ocrProgressBar"></i></div></div>
+          <div class="spinner" id="ocrSpinner"></div>
+        </div>
+      </section>
+
+      <div class="section-label"><span>פונקציות</span></div>
+      <div class="fn-list" id="fnList"></div>
+      <div class="add-row">
+        <button class="btn" id="btnAdd" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          הוספת פונקציה
+        </button>
+      </div>
+
+      <div id="paramsBlock" hidden>
+        <div class="section-label"><span>פרמטרים (סליידרים)</span></div>
+        <div class="params" id="params"></div>
+      </div>
+
+      <div class="section-label"><span>דוגמאות מהירות</span></div>
+      <div class="chips" id="chips"></div>
+
+      <div class="section-label"><span>נקודות על הגרף</span></div>
+      <div class="settings">
+        <label class="toggle"><input type="checkbox" id="optExtrema" checked> נקודות קיצון (מקסימום / מינימום)</label>
+        <label class="toggle"><input type="checkbox" id="optIntercepts" checked> חיתוך עם הצירים</label>
+        <label class="toggle"><input type="checkbox" id="optIntersections" checked> חיתוך בין פונקציות</label>
+      </div>
+
+      <details class="help">
+        <summary>איך מקלידים פונקציה?</summary>
+        <div class="help-body">
+          <table>
+            <tr><td>חזקה</td><td><code>x^2</code> או <code>x²</code></td></tr>
+            <tr><td>כפל</td><td><code>4x</code>, <code>ax</code> או <code>4*x</code></td></tr>
+            <tr><td>שבר</td><td><code>(x+1)/(x-2)</code></td></tr>
+            <tr><td>שורש</td><td><code>sqrt(x)</code>, <code>√x</code>, שורש שלישי <code>cbrt(x)</code></td></tr>
+            <tr><td>ערך מוחלט</td><td><code>abs(x)</code> או <code>|x|</code></td></tr>
+            <tr><td>טריגונומטריה</td><td><code>sin(x)</code> <code>cos x</code> <code>sin^2 x</code></td></tr>
+            <tr><td>לוגריתם</td><td><code>ln(x)</code> טבעי, <code>log(x)</code> בסיס 10</td></tr>
+            <tr><td>קבועים</td><td><code>pi</code> <code>e</code> <code>e^x</code></td></tr>
+            <tr><td>פרמטרים</td><td><code>ax^2+bx+c</code>, <code>mx+n</code> – נוצר סליידר לכל אות</td></tr>
+            <tr><td>משתנה אחר</td><td><code>f(t)=t^2</code> מתפרש כ-<code>x^2</code></td></tr>
+          </table>
+          <p style="margin:8px 0 0">גרירה מזיזה את הגרף, גלגלת העכבר (או כפתורי ＋/－) מגדילה ומקטינה. מעבר עם העכבר על נקודה אפורה מציג את הקואורדינטות שלה, ולחיצה מצמידה תווית.</p>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <!-- ======== Graph ======== -->
+  <main class="stage" id="stage">
+    <div id="plot" aria-label="גרף הפונקציות"></div>
+    <div class="axis-labels" id="axisLabels" aria-hidden="true"></div>
+    <div class="poi-label" id="poiLabel" role="status" aria-live="polite"><span class="c"></span><span class="t"></span></div>
+    <div class="zoom" role="group" aria-label="זום">
+      <button type="button" id="zoomIn" title="הגדלה" aria-label="הגדלה"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button type="button" id="zoomOut" title="הקטנה" aria-label="הקטנה"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button type="button" id="zoomHome" title="איפוס תצוגה" aria-label="איפוס תצוגה"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <div class="readout" id="readout">x: 0, y: 0</div>
+    <div class="stage-hint">גרירה להזזה · גלגלת לזום · לחיצה על נקודה אפורה להצמדת תווית</div>
+  </main>
+</div>
+
+<!-- crop window: mark the equation before scanning -->
+<div class="crop-modal" id="cropModal" role="dialog" aria-modal="true" aria-labelledby="cropTitle" tabindex="-1" hidden>
+  <div class="crop-head">
+    <div>
+      <h2 id="cropTitle">סמנו את המשוואה</h2>
+      <p>גררו ריבוע סביב המשוואה שרוצים לזהות. אפשר להזיז את הריבוע ולשנות את גודלו מהפינות.</p>
+    </div>
+    <button type="button" class="crop-x" id="cropCancel" aria-label="ביטול" title="ביטול">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div class="crop-stage" id="cropStage">
+    <div class="crop-wrap">
+      <canvas id="cropCanvas"></canvas>
+      <div class="crop-sel" id="cropSel" hidden><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div>
+    </div>
+    <div class="crop-hint" id="cropHint">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4h5M4 4v5M20 20h-5M20 20v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 8l8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 3"/></svg>
+      גררו באצבע או בעכבר מפינה לפינה של המשוואה
+    </div>
+  </div>
+  <div class="crop-foot">
+    <button type="button" class="btn primary" id="cropScan">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      סרוק אזור זה
+    </button>
+    <button type="button" class="btn ghost" id="cropFull">סרוק תמונה מלאה</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="alert"></div>
+
+<!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
+<script type="module" src="./js/ocr/math-ocr.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================
+     Configuration
+     ========================================================= */
+  const COLORS = ['#c74440', '#2d70b3', '#388c46', '#6042a6', '#e8801c', '#14919b', '#c2378a', '#3d3d3d'];
+  const DEFAULT_VIEW = { x: [-10, 10], y: [-10, 10] };
+  const MAX_POINTS = 40;          // per kind, per function
+  const STORAGE_KEY = 'graph-app:v2';
+  const POI_COLOR = '#8e939d';
+  const MERGE_DIST = 0.001;       // points of interest closer than this are merged into one
+  const EXAMPLES = ['x^2 - 4x + 3', 'x^3 - 3x', 'ax^2 + bx + c', 'mx + n', 'a sin(bx)', '1/x', 'sqrt(x)', 'e^(-x^2)', 'abs(x-2) - 1'];
+
+  // Dedicated math.js instance. "predictable" returns NaN instead of complex numbers (e.g. sqrt(-1)).
+  const M = math.create(math.all, { predictable: true });
+
+  /* ---------- Expression normalizer (typed input and the local OCR result both go through it) ---------- */
+  const NZ = (() => {
+    const FUNCS = ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'asin', 'acos', 'atan', 'arcsin', 'arccos', 'arctan',
+      'sinh', 'cosh', 'tanh', 'sqrt', 'cbrt', 'abs', 'exp', 'ln', 'log', 'log10', 'log2', 'floor', 'ceil', 'round',
+      'sign', 'min', 'max', 'nthRoot'];
+    const CONSTS = ['pi', 'e'];
+    const GREEK = { 'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'θ': 'theta', 'ϑ': 'theta', 'λ': 'lambda',
+      'μ': 'mu', 'ρ': 'rho', 'σ': 'sigma', 'τ': 'tau', 'φ': 'phi', 'ϕ': 'phi', 'ω': 'omega' };
+    const GREEK_NAMES = [...new Set(Object.values(GREEK))];
+    const GREEK_GLYPH = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', theta: 'θ', lambda: 'λ', mu: 'μ', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω' };
+    const KNOWN = [...FUNCS, ...CONSTS, ...GREEK_NAMES].sort((a, b) => b.length - a.length);
+    const FN_SET = new Set(FUNCS), CONST_SET = new Set(CONSTS);
+    // letters that are almost always parameters, never the variable (y = mx + n, y = a + k ...)
+    const PARAM_LETTERS = new Set(['a', 'b', 'c', 'd', 'h', 'k', 'm', 'p', 'q']);
+    // when there is no x: the first of these found becomes the variable
+    const VAR_PRIORITY = ['X', 't', 'theta', 'z'];
+    // user-facing name -> math.js name   (school convention: ln = natural log, log = base 10)
+    const TO_MATHJS = { ln: 'log', log: 'log10', arcsin: 'asin', arccos: 'acos', arctan: 'atan' };
+    const SUPERS = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-' };
+
+    const fail = (msg) => { const e = new Error(msg); e.userFacing = true; throw e; };
+
+    function splitWord(w) {
+      const out = [];
+      for (let i = 0; i < w.length;) {
+        const hit = KNOWN.find(k => w.startsWith(k, i));
+        if (hit) {
+          out.push({ t: FN_SET.has(hit) ? 'fn' : CONST_SET.has(hit) ? 'const' : 'sym', v: hit });
+          i += hit.length;
+        } else { out.push({ t: 'sym', v: w[i] }); i++; }
+      }
+      return out;
+    }
+
+    function tokenize(s) {
+      const toks = [];
+      let i = 0, m;
+      while (i < s.length) {
+        const rest = s.slice(i), ch = s[i];
+        if (/\s/.test(ch)) { i++; continue; }
+        if ((m = /^(?:\d+\.?\d*|\.\d+)/.exec(rest))) { toks.push({ t: 'num', v: m[0] }); i += m[0].length; continue; }
+        if ((m = /^log(?:10|2)(?=\s*\()/.exec(rest))) { toks.push({ t: 'fn', v: m[0] }); i += m[0].length; continue; }
+        if ((m = /^[A-Za-z]+/.exec(rest))) { toks.push(...splitWord(m[0])); i += m[0].length; continue; }
+        if ('+-*/^(),!'.includes(ch)) { toks.push({ t: 'op', v: ch }); i++; continue; }
+        fail(`תו לא מוכר בביטוי: "${ch}"`);
+      }
+      return toks;
+    }
+
+    // tokens from j: a balanced "(...)" group, or a single token
+    function takeAtom(toks, j) {
+      if (!toks[j]) return [[], j];
+      if (toks[j].v !== '(') return [[toks[j]], j + 1];
+      const grp = []; let depth = 0;
+      do {
+        if (toks[j].v === '(') depth++;
+        if (toks[j].v === ')') depth--;
+        grp.push(toks[j]); j++;
+      } while (j < toks.length && depth > 0);
+      return [grp, j];
+    }
+
+    // sin x -> sin(x),  sin2x -> sin(2x),  sin^2 x -> (sin(x))^2
+    function wrapBareFunctions(toks) {
+      const out = [];
+      for (let i = 0; i < toks.length; i++) {
+        const tk = toks[i];
+        if (tk.t !== 'fn') { out.push(tk); continue; }
+        let j = i + 1, power = null;
+        if (toks[j] && toks[j].v === '^') {
+          const neg = toks[j + 1] && toks[j + 1].v === '-';
+          const [ex, nj] = takeAtom(toks, j + 1 + (neg ? 1 : 0));
+          power = neg ? [{ t: 'op', v: '-' }, ...ex] : ex; j = nj;
+        }
+        // sin^-1 x  ->  asin(x)  (inverse trig, as on calculators)
+        let fnTok = tk;
+        if (power && power.length === 2 && power[0].v === '-' && power[1].v === '1' && /^(sin|cos|tan)$/.test(tk.v)) {
+          fnTok = { t: 'fn', v: 'a' + tk.v }; power = null;
+        }
+        let arg;
+        if (toks[j] && toks[j].v === '(') {
+          const [grp, nj] = takeAtom(toks, j);
+          arg = grp.slice(1, -1); j = nj;
+        } else {
+          arg = [];
+          if (toks[j] && toks[j].v === '-') { arg.push(toks[j]); j++; }
+          while (j < toks.length) {
+            const n = toks[j];
+            if (n.t === 'op' && '+-*/),'.includes(n.v)) break;
+            if (n.t === 'fn' && arg.length) break;
+            if (n.v === '^') { const [ex, nj] = takeAtom(toks, j + 1); arg.push(n, ...ex); j = nj; continue; }
+            if (n.v === '(') { const [grp, nj] = takeAtom(toks, j); arg.push(...grp); j = nj; continue; }
+            arg.push(n); j++;
+          }
+        }
+        if (!arg.length) fail(`חסר ארגומנט לפונקציה ${tk.v}`);
+        const call = [fnTok, { t: 'op', v: '(' }, ...wrapBareFunctions(arg), { t: 'op', v: ')' }];
+        if (power) out.push({ t: 'op', v: '(' }, ...call, { t: 'op', v: ')' }, { t: 'op', v: '^' }, ...wrapBareFunctions(power));
+        else out.push(...call);
+        i = j - 1;
+      }
+      return out;
+    }
+
+    // 2x -> 2*x,  ax -> a*x,  x(x+1) -> x*(x+1),  (x+1)(x-1) -> (x+1)*(x-1)
+    function insertImplicitMultiplication(toks) {
+      const out = [];
+      const endsFactor = (t) => t && (t.t === 'num' || t.t === 'sym' || t.t === 'const' || t.v === ')' || t.v === '!');
+      const startsFactor = (t) => t && (t.t === 'num' || t.t === 'sym' || t.t === 'const' || t.t === 'fn' || t.v === '(');
+      for (const t of toks) {
+        if (endsFactor(out[out.length - 1]) && startsFactor(t)) out.push({ t: 'op', v: '*' });
+        out.push(t);
+      }
+      return out;
+    }
+
+    function stringify(toks, mathjs) {
+      let s = '';
+      toks.forEach((t, k) => {
+        let v = t.v;
+        if (t.t === 'fn' && mathjs && TO_MATHJS[v]) v = TO_MATHJS[v];
+        if (t.t === 'fn' && !mathjs && TO_MATHJS[v] && v.startsWith('arc')) v = TO_MATHJS[v];
+        if (t.t === 'sym' && !mathjs && GREEK_GLYPH[v]) v = GREEK_GLYPH[v];
+        const prev = toks[k - 1];
+        const binary = prev && (prev.t === 'num' || prev.t === 'sym' || prev.t === 'const' || prev.v === ')' || prev.v === '!');
+        if ((v === '+' || v === '-') && binary) s += ` ${v} `;
+        else if (v === ',') s += ', ';
+        else s += v;
+      });
+      return s;
+    }
+
+    /**
+     * normalize("y = ax^2 + bx + c") ->
+     *   { display: "a*x^2 + b*x + c", mathjs: "a*x^2 + b*x + c", params: ["a","b","c"], variable: "x" }
+     * Throws Error (userFacing) on invalid input. Returns null for an empty input.
+     */
+    function normalize(raw) {
+      let s = String(raw == null ? '' : raw).trim();
+      if (!s) return null;
+      s = s.replace(/[−–—]/g, '-').replace(/[×·⋅∙]/g, '*').replace(/÷/g, '/').replace(/π/g, ' pi ')
+           .replace(/√/g, ' sqrt ').replace(/\*\*/g, '^').replace(/[{[]/g, '(').replace(/[}\]]/g, ')');
+      s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, m => {
+        const d = [...m].map(c => SUPERS[c]).join('');
+        return /^\d+$/.test(d) ? '^' + d : '^(' + d + ')';
+      });
+      s = s.replace(/[αβγδθϑλμρστφϕω]/g, c => ` ${GREEK[c]} `);
+      s = s.replace(/log_?\(?(10|2)\)?\s*(?=\()/g, 'log$1');
+
+      // prefix: "y =", "f(x) =", "g(t) =", "r(θ) ="
+      let prefixVar = null;
+      const eq = s.match(/=/g);
+      if (eq) {
+        if (eq.length > 1) fail('יש להקליד פונקציה אחת עם סימן = אחד לכל היותר');
+        const m = s.match(/^\s*([A-Za-z]+)\s*(?:\(\s*([A-Za-z]+)\s*\))?\s*=/);
+        if (!m) fail('צד שמאל צריך להיות y= או f(x)=');
+        if (m[1] === 'x' && !m[2]) fail('קווים אנכיים (x = ...) אינם נתמכים – הקלידו פונקציה של x');
+        prefixVar = m[2] || null;
+        s = s.slice(m[0].length);
+      }
+      // |x| -> abs(x)
+      for (let k = 0; k < 6 && /\|[^|]+\|/.test(s); k++) s = s.replace(/\|([^|]+)\|/g, 'abs($1)');
+      if (s.includes('|')) fail('סימני ערך מוחלט | לא מאוזנים');
+      if (!s.trim()) return null;
+
+      let toks = tokenize(s);
+      let depth = 0;
+      for (const t of toks) {
+        if (t.v === '(') depth++;
+        if (t.v === ')' && --depth < 0) break;
+      }
+      if (depth !== 0) fail('הסוגריים בביטוי אינם מאוזנים');
+      if (prefixVar) {
+        const pv = splitWord(prefixVar);
+        prefixVar = pv.length === 1 ? pv[0].v : prefixVar;
+      }
+
+      // which letter is the independent variable?
+      const syms = new Set(toks.filter(t => t.t === 'sym').map(t => t.v));
+      let variable = prefixVar;
+      if (!variable) {
+        if (syms.has('x')) variable = 'x';
+        else variable = VAR_PRIORITY.find(v => syms.has(v)) || null;
+        if (!variable && syms.size === 1) {
+          const only = [...syms][0];
+          if (only.length === 1 && !PARAM_LETTERS.has(only)) variable = only;
+        }
+      }
+      if (variable && variable !== 'x') {
+        toks = toks.map(t => (t.t === 'sym' && t.v === variable) ? { t: 'sym', v: 'x' } : t);
+      }
+
+      toks = insertImplicitMultiplication(wrapBareFunctions(toks));
+      const params = [...new Set(toks.filter(t => t.t === 'sym' && t.v !== 'x').map(t => t.v))].sort();
+      return { display: stringify(toks, false), mathjs: stringify(toks, true), params, variable: variable || 'x' };
+    }
+
+    return { normalize, GREEK_GLYPH };
+  })();
+
+  /* =========================================================
+     State
+     ========================================================= */
+  const state = {
+    fns: [],
+    nextId: 1,
+    view: { x: DEFAULT_VIEW.x.slice(), y: DEFAULT_VIEW.y.slice() },
+    dtick: 2,
+    selected: null,      // { key, x, y } – the one point whose label stays on screen
+    hovered: null,       // { key, x, y } – point under the mouse (desktop)
+    params: new Map(),   // name -> { name, value, min, max, playing, dir, el }
+    show: { extrema: true, intercepts: true, intersections: true },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const gd = $('plot');
+  const fnListEl = $('fnList');
+
+  /* =========================================================
+     Compiling an expression
+     ========================================================= */
+  function compileExpr(raw) {
+    let r;
+    try { r = NZ.normalize(raw); }
+    catch (e) { return { error: e.userFacing ? e.message : 'הביטוי לא תקין' }; }
+    if (!r) return { empty: true };
+
+    let node;
+    try { node = M.parse(r.mathjs); }
+    catch (_) { return { error: 'הביטוי לא תקין – בדקו סוגריים וסימנים' }; }
+
+    let bad = null;
+    node.traverse((n) => {
+      if (bad) return;
+      if (n.isAssignmentNode || n.isFunctionAssignmentNode) bad = 'השמה אינה נתמכת';
+      if (n.isFunctionNode && n.fn && n.fn.isSymbolNode && typeof M[n.fn.name] !== 'function') bad = `פונקציה לא מוכרת: ${n.fn.name}`;
+    });
+    if (bad) return { error: bad };
+    return { code: node.compile(), params: r.params, variable: r.variable, display: r.display };
+  }
+
+  /* =========================================================
+     Numerics: extrema, zeros, intersections
+     ========================================================= */
+  const fin = Number.isFinite;
+  const GRID_N = 2000;
+
+  function goldenSearch(f, lo, hi, wantMax) {
+    const g = (Math.sqrt(5) - 1) / 2;
+    const s = (x) => { const v = f(x); return fin(v) ? (wantMax ? v : -v) : -Infinity; };
+    let c = hi - g * (hi - lo), d = lo + g * (hi - lo);
+    let fc = s(c), fd = s(d);
+    for (let i = 0; i < 100 && (hi - lo) > 1e-13 * (1 + Math.abs(lo)); i++) {
+      if (fc > fd) { hi = d; d = c; fd = fc; c = hi - g * (hi - lo); fc = s(c); }
+      else { lo = c; c = d; fc = fd; d = lo + g * (hi - lo); fd = s(d); }
+    }
+    return (lo + hi) / 2;
+  }
+
+  function bisect(f, a, b, fa) {
+    for (let i = 0; i < 100; i++) {
+      const m = (a + b) / 2;
+      const fm = f(m);
+      if (fm === 0 || (b - a) < 1e-14 * (1 + Math.abs(m))) return m;
+      if (!fin(fm)) return NaN;
+      if ((fm < 0) === (fa < 0)) { a = m; fa = fm; } else { b = m; }
+    }
+    return (a + b) / 2;
+  }
+
+  /** zeros of g on the grid xs (values vs): sign changes, exact zeros and touching zeros. */
+  function findZeros(g, xs, vs, tol) {
+    const N = vs.length - 1, h = xs[1] - xs[0];
+    const out = [];
+    let overflow = false;
+    const add = (x) => {
+      if (!fin(x) || out.some(p => Math.abs(p - x) < h * 0.75)) return;
+      if (out.length >= MAX_POINTS) { overflow = true; return; }
+      out.push(x);
+    };
+    for (let k = 0; k < N; k++) {
+      const v0 = vs[k], v1 = vs[k + 1];
+      if (v0 === 0) {
+        // run of exact zeros: one crossing point, or a whole segment on the axis (skip)
+        let j = k;
+        while (j + 1 <= N && vs[j + 1] === 0) j++;
+        if (j - k <= 2) add(xs[(k + j) >> 1]);
+        k = j; continue;
+      }
+      if (fin(v0) && fin(v1) && v1 !== 0 && (v0 < 0) !== (v1 < 0)) {
+        const r = bisect(g, xs[k], xs[k + 1], v0);
+        const gr = g(r);
+        // reject sign changes caused by poles (1/x, tan x …)
+        if (fin(gr) && Math.abs(gr) <= 1e-6 * (Math.abs(v0) + Math.abs(v1)) + tol) add(r);
+      }
+    }
+    // touching zeros (e.g. x^2 at 0, or two tangent curves)
+    for (let i = 1; i < N; i++) {
+      const v = vs[i], L = vs[i - 1], R = vs[i + 1];
+      if (!fin(v) || !fin(L) || !fin(R) || v === 0) continue;
+      const nearMin = v > 0 && v < L && v <= R;
+      const nearMax = v < 0 && v > L && v >= R;
+      if (!nearMin && !nearMax) continue;
+      const x = goldenSearch(g, xs[i - 1], xs[i + 1], nearMax);
+      if (Math.abs(g(x)) <= tol) add(x);
+    }
+    out.sort((a, b) => a - b);
+    return { xs: out, overflow };
+  }
+
+  function analyze(f, a, b, ySpan) {
+    const N = GRID_N, h = (b - a) / N;
+    const xs = new Float64Array(N + 1), ys = new Float64Array(N + 1);
+    let defined = false;
+    for (let i = 0; i <= N; i++) { xs[i] = a + i * h; ys[i] = f(xs[i]); if (fin(ys[i])) defined = true; }
+
+    const scale = Math.max(1, ySpan);
+    const res = { xs, ys, defined, max: [], min: [], roots: [], yint: [], overflow: false, scale };
+    if (!defined) return res;
+
+    // local extrema in the interior of the visible range
+    let i = 1;
+    while (i < N) {
+      const yi = ys[i];
+      if (!fin(yi)) { i++; continue; }
+      let j = i;
+      while (j + 1 < N && ys[j + 1] === yi && j - i < 4) j++;
+      if (j - i >= 4) { // flat plateau (constant function / step) – skip
+        while (j + 1 <= N && ys[j + 1] === yi) j++;
+        i = j + 1; continue;
+      }
+      const L = ys[i - 1], R = ys[j + 1];
+      if (fin(L) && fin(R)) {
+        const isMax = L < yi && R < yi, isMin = L > yi && R > yi;
+        if (isMax || isMin) {
+          const x = goldenSearch(f, xs[i - 1], xs[j + 1], isMax);
+          const y = f(x);
+          const step = Math.max(Math.abs(yi - L), Math.abs(yi - R));
+          // reject fake extrema produced by poles / jumps
+          if (fin(y) && Math.abs(y - yi) <= 2 * step + 1e-12 * scale) {
+            const list = isMax ? res.max : res.min;
+            if (list.length < MAX_POINTS) list.push({ x, y }); else res.overflow = true;
+          }
+        }
+      }
+      i = j + 1;
+    }
+
+    // roots
+    const z = findZeros(f, xs, ys, 1e-9 * scale);
+    res.roots = z.xs.map(x => ({ x, y: 0 }));
+    res.overflow = res.overflow || z.overflow;
+
+    // y-intercept
+    if (a <= 0 && b >= 0) {
+      const y0 = f(0);
+      if (fin(y0)) res.yint.push({ x: 0, y: y0 });
+    }
+    return res;
+  }
+
+  function intersections(A, B, fa, fb) {
+    const N = A.ys.length;
+    const ds = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = A.ys[i], b = B.ys[i];
+      ds[i] = fin(a) && fin(b) ? a - b : NaN;
+    }
+    const g = (x) => fa(x) - fb(x);
+    const z = findZeros(g, A.xs, ds, 1e-9 * A.scale);
+    const out = [];
+    for (const x of z.xs) {
+      const y = fa(x);
+      if (fin(y) && fin(fb(x))) out.push({ x, y });
+    }
+    return out;
+  }
+
+  /* sampling for drawing, with breaks at discontinuities */
+  function sampleCurve(f, x0, x1, n, ySpan) {
+    const xs = [], ys = [];
+    const h = (x1 - x0) / n;
+    const huge = 1e10 * Math.max(1, ySpan);
+    let px = NaN, py = NaN;
+    for (let i = 0; i <= n; i++) {
+      const x = x0 + i * h;
+      let y = f(x);
+      if (!fin(y) || Math.abs(y) > huge) y = null;
+      if (y !== null && fin(py) && Math.abs(y - py) > ySpan * 0.5) {
+        const ym = f((x + px) / 2);
+        const lo = Math.min(y, py), hi = Math.max(y, py), pad = (hi - lo) * 0.05;
+        if (!fin(ym) || ym < lo - pad || ym > hi + pad || (Math.sign(y) !== Math.sign(py) && Math.abs(y - py) > ySpan * 3)) {
+          xs.push((x + px) / 2); ys.push(null);
+        }
+      }
+      xs.push(x); ys.push(y);
+      px = x; py = y === null ? NaN : y;
+    }
+    return { xs, ys };
+  }
+
+  /* =========================================================
+     Formatting
+     ========================================================= */
+  function fmt(v) {                      // coordinates: up to 3 decimals
+    if (!fin(v)) return '—';
+    const a = Math.abs(v);
+    if (a < 1e-9) return '0';
+    if (a >= 1e6) return v.toExponential(3).replace('e+', 'e');
+    if (a < 1e-3) return v.toPrecision(3);
+    let r = Math.round(v * 1000) / 1000;
+    if (Object.is(r, -0)) r = 0;
+    return String(r);
+  }
+  const coord = (p) => `(${fmt(p.x)}, ${fmt(p.y)})`;
+  const snap = (v) => (Math.abs(v) < 5e-7 ? 0 : v);
+  const poiKey = (x, y) => `${snap(x).toFixed(5)}|${snap(y).toFixed(5)}`;
+  const subDigits = (n) => String(n).replace(/\d/g, d => '₀₁₂₃₄₅₆₇₈₉'[d]);
+  const glyph = (name) => NZ.GREEK_GLYPH[name] || name;
+
+  const SUPER = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+  function fmtTick(v, step) {
+    if (Math.abs(v) < step * 1e-6) return '0';
+    const e = Math.floor(Math.log10(step) + 1e-9);
+    let s;
+    if (e >= 5 || e <= -5) {
+      const m = Math.round(v / 10 ** e * 1e6) / 1e6;
+      s = `${m}×10${String(e).replace(/./g, c => SUPER[c])}`;
+    } else {
+      s = v.toFixed(Math.max(0, -e));
+    }
+    return s.replace(/^-/, '−');
+  }
+
+  /* =========================================================
+     Function rows (sidebar)
+     ========================================================= */
+  function pickColor() {
+    const used = new Set(state.fns.map(f => f.color));
+    return COLORS.find(c => !used.has(c)) || COLORS[state.fns.length % COLORS.length];
+  }
+
+  function addFunction(expr = '', opts = {}) {
+    const fn = {
+      id: state.nextId++, expr,
+      color: opts.color || pickColor(),
+      visible: opts.visible !== false,
+      code: null, params: [], scope: { x: 0 }, f: null, error: null, note: null,
+      analysis: null, points: [], el: null, label: '',
+    };
+    fn.f = (x) => {
+      fn.scope.x = x;
+      try {
+        const v = fn.code.evaluate(fn.scope);
+        if (typeof v === 'number') return v;
+        if (v && typeof v.re === 'number') return Math.abs(v.im) < 1e-12 ? v.re : NaN;
+        if (typeof v === 'boolean') return v ? 1 : 0;
+        return NaN;
+      } catch (_) { return NaN; }
+    };
+    state.fns.push(fn);
+    buildRow(fn);
+    recompile(fn);
+    return fn;
+  }
+
+  function buildRow(fn) {
+    const row = document.createElement('div');
+    row.className = 'fn';
+    row.style.setProperty('--c', fn.color);
+    row.innerHTML = `
+      <div class="fn-head">
+        <button type="button" class="fn-swatch" title="הסתרה / הצגה" aria-label="הסתרה או הצגה של הפונקציה"><span></span></button>
+        <div class="fn-expr">
+          <span class="fn-name"></span>
+          <input class="fn-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="x^2 - 4x + 3" aria-label="ביטוי הפונקציה">
+        </div>
+        <button type="button" class="fn-del" title="מחיקה" aria-label="מחיקת הפונקציה">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="fn-msg"></div>
+      <ul class="fn-points"></ul>`;
+    const input = row.querySelector('.fn-input');
+    input.value = fn.expr;
+
+    let t;
+    const commit = () => { recompile(fn); syncParams(); scheduleRender(); save(); };
+    input.addEventListener('input', () => {
+      fn.expr = input.value;
+      clearTimeout(t);
+      t = setTimeout(commit, 160);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      clearTimeout(t); fn.expr = input.value; commit();
+      const next = state.fns[state.fns.indexOf(fn) + 1];
+      if (next) next.el.querySelector('.fn-input').focus();
+      else if (input.value.trim()) addFunction('').el.querySelector('.fn-input').focus();
+    });
+    row.querySelector('.fn-swatch').addEventListener('click', () => {
+      fn.visible = !fn.visible;
+      row.classList.toggle('hidden', !fn.visible);
+      scheduleRender(); save();
+    });
+    row.querySelector('.fn-del').addEventListener('click', () => removeFunction(fn));
+    row.querySelector('.fn-points').addEventListener('click', (e) => {
+      const li = e.target.closest('.pt[data-key]');
+      if (li) selectPoint(li.dataset.key);
+    });
+
+    row.classList.toggle('hidden', !fn.visible);
+    fn.el = row;
+    fnListEl.appendChild(row);
+    renumber();
+  }
+
+  function renumber() {
+    state.fns.forEach((fn, i) => {
+      fn.el.querySelector('.fn-name').innerHTML = `f<sub>${i + 1}</sub>(x) =`;
+      fn.label = `f${subDigits(i + 1)}`;
+    });
+  }
+
+  function removeFunction(fn) {
+    state.fns = state.fns.filter(f => f !== fn);
+    fn.el.remove();
+    if (state.fns.length === 0) addFunction('');
+    renumber(); syncParams();
+    scheduleRender(); save();
+  }
+
+  function recompile(fn) {
+    const r = compileExpr(fn.expr);
+    fn.code = r.code || null;
+    fn.params = r.params || [];
+    fn.error = r.error || null;
+    fn.note = r.variable && r.variable !== 'x' ? `המשתנה ${glyph(r.variable)} מפורש כ-x` : null;
+    const msg = fn.el.querySelector('.fn-msg');
+    msg.textContent = fn.error || fn.note || '';
+    msg.className = 'fn-msg' + (fn.error ? ' show error' : fn.note ? ' show note' : '');
+  }
+
+  function setExprOnRow(fn, expr) {
+    fn.expr = expr;
+    fn.el.querySelector('.fn-input').value = expr;
+    recompile(fn);
+  }
+
+  /* =========================================================
+     Parameters & sliders
+     ========================================================= */
+  const paramsEl = $('params');
+  let savedParams = {};
+
+  function niceStep(raw) {
+    const p = 10 ** Math.floor(Math.log10(raw));
+    const m = raw / p;
+    return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
+  }
+  const stepDecimals = (step) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  const fmtParam = (p) => { const d = stepDecimals(sliderStep(p)); return String(+p.value.toFixed(Math.min(6, d + 1))); };
+  const sliderStep = (p) => niceStep((p.max - p.min) / 200);
+
+  function syncParams() {
+    const used = new Set();
+    state.fns.forEach(fn => fn.code && fn.params.forEach(p => used.add(p)));
+    for (const name of used) {
+      if (!state.params.has(name)) {
+        const s = savedParams[name] || {};
+        state.params.set(name, {
+          name,
+          value: fin(s.value) ? s.value : 1,
+          min: fin(s.min) ? s.min : -10,
+          max: fin(s.max) ? s.max : 10,
+          playing: false, dir: 1, el: null,
+        });
+      }
+    }
+    const names = [...used].sort((a, b) => a.localeCompare(b));
+    const shown = [...paramsEl.children].map(el => el.dataset.name);
+    if (names.join('|') !== shown.join('|')) {
+      paramsEl.innerHTML = '';
+      for (const p of state.params.values()) if (!used.has(p.name)) { p.el = null; p.playing = false; }
+      names.forEach(n => paramsEl.appendChild(buildParamRow(state.params.get(n))));
+    }
+    $('paramsBlock').hidden = names.length === 0;
+  }
+
+  function buildParamRow(p) {
+    const el = document.createElement('div');
+    el.className = 'param';
+    el.dataset.name = p.name;
+    el.innerHTML = `
+      <div class="param-top">
+        <div class="param-eq"><span class="param-name"></span><span>=</span>
+          <input class="param-val" type="text" inputmode="decimal" aria-label="ערך הפרמטר"></div>
+        <button type="button" class="param-play" title="הפעלה / עצירה של אנימציה" aria-label="אנימציה">
+          <svg width="12" height="12" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4v16l13-8z"/></svg>
+        </button>
+      </div>
+      <div class="param-range">
+        <input class="param-min" type="number" step="any" aria-label="ערך מינימלי">
+        <input class="param-slider" type="range" aria-label="סליידר">
+        <input class="param-max" type="number" step="any" aria-label="ערך מקסימלי">
+      </div>`;
+    el.querySelector('.param-name').textContent = glyph(p.name);
+    p.el = el;
+    const val = el.querySelector('.param-val'), slider = el.querySelector('.param-slider');
+    const minI = el.querySelector('.param-min'), maxI = el.querySelector('.param-max');
+    const play = el.querySelector('.param-play');
+
+    slider.addEventListener('input', () => {
+      p.value = parseFloat(slider.value);
+      val.value = fmtParam(p);
+      scheduleRender(); saveSoon();
+    });
+    val.addEventListener('input', () => {
+      const v = parseFloat(val.value.replace('−', '-'));
+      if (!fin(v)) return;
+      p.value = v;
+      if (v < p.min) p.min = v;
+      if (v > p.max) p.max = v;
+      updateParamDom(p, { keepVal: true });
+      scheduleRender(); saveSoon();
+    });
+    val.addEventListener('blur', () => updateParamDom(p));
+    const onRange = () => {
+      const a = parseFloat(minI.value), b = parseFloat(maxI.value);
+      if (fin(a) && fin(b) && a < b) {
+        p.min = a; p.max = b;
+        p.value = Math.min(b, Math.max(a, p.value));
+        scheduleRender(); save();
+      }
+      updateParamDom(p);
+    };
+    minI.addEventListener('change', onRange);
+    maxI.addEventListener('change', onRange);
+    play.addEventListener('click', () => {
+      p.playing = !p.playing;
+      if (p.playing) startAnimation();
+      updateParamDom(p);
+    });
+    updateParamDom(p);
+    return el;
+  }
+
+  function updateParamDom(p, opts = {}) {
+    if (!p.el) return;
+    const slider = p.el.querySelector('.param-slider');
+    slider.min = p.min; slider.max = p.max; slider.step = sliderStep(p);
+    slider.value = p.value;
+    if (!opts.keepVal) p.el.querySelector('.param-val').value = fmtParam(p);
+    p.el.querySelector('.param-min').value = p.min;
+    p.el.querySelector('.param-max').value = p.max;
+    const play = p.el.querySelector('.param-play');
+    play.classList.toggle('on', p.playing);
+    play.innerHTML = p.playing
+      ? '<svg width="12" height="12" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
+      : '<svg width="12" height="12" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4v16l13-8z"/></svg>';
+  }
+
+  let animRunning = false, animLast = null;
+  function startAnimation() {
+    if (animRunning) return;
+    animRunning = true; animLast = null;
+    requestAnimationFrame(animTick);
+  }
+  function animTick(t) {
+    const playing = [...state.params.values()].filter(p => p.playing && p.el);
+    if (!playing.length) { animRunning = false; save(); return; }
+    const dt = animLast == null ? 0 : Math.min(0.05, (t - animLast) / 1000);
+    animLast = t;
+    for (const p of playing) {
+      const speed = (p.max - p.min) / 6;         // full sweep in ~6 seconds
+      p.value += p.dir * speed * dt;
+      if (p.value >= p.max) { p.value = p.max; p.dir = -1; }
+      if (p.value <= p.min) { p.value = p.min; p.dir = 1; }
+      const slider = p.el.querySelector('.param-slider');
+      slider.value = p.value;
+      p.el.querySelector('.param-val').value = fmtParam(p);
+    }
+    scheduleRender();
+    requestAnimationFrame(animTick);
+  }
+
+  function refreshScopes() {
+    for (const fn of state.fns) {
+      for (const name of fn.params) {
+        const p = state.params.get(name);
+        fn.scope[name] = p ? p.value : 1;
+      }
+    }
+  }
+
+  /* =========================================================
+     Points list under each function
+     ========================================================= */
+  function renderPointList(fn) {
+    const ul = fn.el.querySelector('.fn-points');
+    if (!fn.code) { ul.classList.remove('show'); ul.innerHTML = ''; return; }
+    if (!fn.visible) {
+      ul.innerHTML = '<li class="pt-note">הפונקציה מוסתרת – לחצו על העיגול הצבעוני כדי להציג אותה.</li>';
+      ul.classList.add('show'); return;
+    }
+    const A = fn.analysis;
+    const items = [];
+    if (A && !A.defined) items.push('<li class="pt-note">הפונקציה אינה מוגדרת בתחום הנראה.</li>');
+    else if (!fn.points.length) {
+      const any = state.show.extrema || state.show.intercepts || state.show.intersections;
+      if (any) items.push('<li class="pt-note">אין נקודות מיוחדות בתחום הנראה.</li>');
+    } else {
+      items.push('<li class="pt-note">נקודות בתחום הנראה:</li>');
+      for (const p of fn.points) {
+        items.push(`<li class="pt${state.selected && state.selected.key === p.key ? ' pinned' : ''}" data-key="${p.key}" title="לחצו כדי להציג תווית בגרף">
+          <span class="pt-badge"><span class="pt-dot"></span>${p.labels.join(' · ')}</span>
+          <span class="pt-coord" dir="ltr">${coord(p)}</span></li>`);
+      }
+    }
+    if (A && A.overflow) items.push('<li class="pt-note">יש עוד נקודות – התקרבו (זום) כדי לראות את כולן.</li>');
+    ul.innerHTML = items.join('');
+    ul.classList.toggle('show', items.length > 0);
+  }
+
+  /* =========================================================
+     Graph rendering (Plotly)
+     ========================================================= */
+  let plotReady = false;
+  let renderQueued = false;
+  let specialPoints = [];      // [{ x, y, key, curve, point }]
+  let currentPois = [];        // merged points of interest currently on screen
+
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => { renderQueued = false; render(); });
+  }
+
+  function minorStep(dtick) {
+    const mant = dtick / 10 ** Math.floor(Math.log10(dtick) + 1e-9);
+    return dtick / (Math.round(mant) === 2 ? 4 : 5);
+  }
+
+  function axisStyle(range, dtick) {
+    return {
+      range, tickmode: 'linear', tick0: 0, dtick,
+      showticklabels: false, ticks: '', showline: false,
+      showgrid: true, gridcolor: '#dfe2e8', gridwidth: 1,
+      minor: { tickmode: 'linear', tick0: 0, dtick: minorStep(dtick), showgrid: true, gridcolor: '#f1f2f5', gridwidth: 1 },
+      zeroline: true, zerolinecolor: '#1f2430', zerolinewidth: 2,
+      fixedrange: false, automargin: false,
+    };
+  }
+
+  function render() {
+    refreshScopes();
+    const [x0, x1] = state.view.x;
+    const ySpan = Math.abs(state.view.y[1] - state.view.y[0]) || 20;
+    const w = x1 - x0;
+    const px = Math.max(300, gd.clientWidth || 800);
+    const n = Math.min(4000, Math.max(1000, Math.round(px * 1.3))) * 3;
+    state.dtick = niceStep(90 * w / px);
+
+    // 1. analyse every compiled function on the same grid
+    const live = state.fns.filter(fn => fn.code);
+    for (const fn of state.fns) { fn.analysis = null; fn.points = []; }
+    for (const fn of live) fn.analysis = analyze(fn.f, x0, x1, ySpan);
+
+    // 2. points of interest – points closer than MERGE_DIST become ONE point with all its labels
+    const poiArr = [];
+    const near = (a, x, y) => Math.hypot(a.x - x, a.y - y) < MERGE_DIST;
+    const addPoint = (fn, label, p, graphLabel = label) => {
+      let key = null;
+      if (fn.visible) {
+        let poi = poiArr.find(q => near(q, p.x, p.y));
+        if (!poi) { poi = { x: p.x, y: p.y, key: poiKey(p.x, p.y), labels: [] }; poiArr.push(poi); }
+        if (!poi.labels.includes(graphLabel)) poi.labels.push(graphLabel);
+        key = poi.key; p = poi;
+      }
+      let entry = fn.points.find(q => near(q, p.x, p.y));
+      if (!entry) { entry = { x: p.x, y: p.y, key: key || poiKey(p.x, p.y), labels: [] }; fn.points.push(entry); }
+      if (!entry.labels.includes(label)) entry.labels.push(label);
+    };
+
+    for (const fn of live) {
+      const A = fn.analysis;
+      if (state.show.extrema) {
+        const ext = [...A.max.map(p => ['מקסימום', p]), ...A.min.map(p => ['מינימום', p])].sort((a, b) => a[1].x - b[1].x);
+        ext.forEach(([label, p]) => addPoint(fn, label, p));
+      }
+      if (state.show.intercepts) {
+        const y0 = A.yint[0];
+        A.roots.forEach(p => {
+          if (y0 && Math.abs(p.x) < 1e-7 * Math.max(1, w)) addPoint(fn, 'ראשית הצירים', { x: 0, y: 0 });
+          else addPoint(fn, 'חיתוך עם ציר x', p);
+        });
+        if (y0 && !A.roots.some(p => Math.abs(p.x) < 1e-7 * Math.max(1, w))) addPoint(fn, 'חיתוך עם ציר y', y0);
+      }
+    }
+    if (state.show.intersections) {
+      const vis = live.filter(fn => fn.visible && fn.analysis.defined);
+      for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+        const A = vis[i], B = vis[j];
+        for (const p of intersections(A.analysis, B.analysis, A.f, B.f)) {
+          const both = `חיתוך ${A.label} ו-${B.label}`;     // one label on the graph for both functions
+          addPoint(A, `חיתוך עם ${B.label}`, p, both);
+          addPoint(B, `חיתוך עם ${A.label}`, p, both);
+        }
+      }
+    }
+
+    currentPois = poiArr;
+    state.selected = rematch(state.selected);
+    state.hovered = rematch(state.hovered);
+
+    // 3. traces
+    const traces = [];
+    for (const fn of live) {
+      renderPointList(fn);
+      if (!fn.visible || !fn.analysis.defined) continue;
+      const { xs, ys } = sampleCurve(fn.f, x0 - w, x1 + w, n, ySpan);
+      traces.push({
+        type: 'scatter', mode: 'lines', x: xs, y: ys, connectgaps: false,
+        line: { color: fn.color, width: 2.6 },
+        hovertemplate: `<b>${fn.label}</b>  (%{x:.3~f}, %{y:.3~f})<extra></extra>`,
+        hoverlabel: { bgcolor: '#fff', bordercolor: fn.color, font: { color: '#1d2330', family: 'JetBrains Mono, monospace', size: 12 } },
+        showlegend: false,
+      });
+    }
+    state.fns.filter(fn => !fn.code).forEach(renderPointList);
+
+    const poiList = poiArr;
+    const selKey = state.selected && state.selected.key;
+    const poiCurve = traces.length;
+    traces.push({
+      type: 'scatter', mode: 'markers',
+      x: poiList.map(p => p.x), y: poiList.map(p => p.y),
+      customdata: poiList.map(p => p.key),
+      hoverinfo: 'none',            // the label is our own single HTML element (see positionLabel)
+      marker: {
+        size: poiList.map(p => (p.key === selKey ? 13 : 11)),
+        color: poiList.map(p => (p.key === selKey ? '#5c6270' : POI_COLOR)),
+        line: { color: '#ffffff', width: 2 },
+      },
+      showlegend: false, cliponaxis: false,
+    });
+    specialPoints = poiList.map((p, k) => ({ x: p.x, y: p.y, key: p.key, curve: poiCurve, point: k }));
+
+    const layout = {
+      margin: { l: 0, r: 0, t: 0, b: 0, pad: 0 },
+      paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      xaxis: axisStyle(state.view.x.slice(), state.dtick),
+      yaxis: { ...axisStyle(state.view.y.slice(), state.dtick), scaleanchor: 'x', scaleratio: 1 },
+      dragmode: 'pan', hovermode: 'closest', hoverdistance: 20, showlegend: false,
+      uirevision: 'graph', annotations: [],
+      font: { family: 'Rubik, system-ui, sans-serif' },
+    };
+    const config = { scrollZoom: true, displayModeBar: false, responsive: false, doubleClick: false, showTips: false };
+
+    Plotly.react(gd, traces, layout, config).then(() => {
+      if (!plotReady) { plotReady = true; attachPlotEvents(); }
+      syncViewFromPlot();
+      updateAxisLabels(state.view.x, state.view.y);
+      positionLabel();
+    });
+  }
+
+  function rematch(sel) {
+    if (!sel) return null;
+    const hit = currentPois.find(q => q.key === sel.key) || currentPois.find(q => Math.hypot(q.x - sel.x, q.y - sel.y) < MERGE_DIST);
+    return hit ? { key: hit.key, x: hit.x, y: hit.y } : sel;
+  }
+
+  /* ---------- the ONE coordinate label ---------- */
+  const poiLabel = $('poiLabel');
+  let curveHover = false;           // Plotly is showing a curve tooltip – hide ours meanwhile
+  function positionLabel(xr = state.view.x, yr = state.view.y) {
+    const act = state.hovered || (curveHover ? null : state.selected);
+    const p = act && currentPois.find(q => q.key === act.key);
+    const W = axisEl.clientWidth, H = axisEl.clientHeight;
+    if (!p || !W || !H) { poiLabel.classList.remove('show'); return; }
+    const px = (p.x - xr[0]) / (xr[1] - xr[0]) * W, py = (yr[1] - p.y) / (yr[1] - yr[0]) * H;
+    if (px < -2 || px > W + 2 || py < -2 || py > H + 2) { poiLabel.classList.remove('show'); return; }
+    poiLabel.querySelector('.c').textContent = coord(p);
+    poiLabel.querySelector('.t').textContent = p.labels.join(' · ');
+    poiLabel.classList.add('show');
+    const lw = poiLabel.offsetWidth, lh = poiLabel.offsetHeight, gap = 10;
+    let left = px + gap, top = py - gap - lh;
+    if (left + lw > W - 4) left = px - gap - lw;
+    if (left < 4) left = Math.max(4, Math.min(W - lw - 4, px - lw / 2));
+    if (top < 4) top = py + gap;
+    poiLabel.style.left = `${left.toFixed(1)}px`;
+    poiLabel.style.top = `${top.toFixed(1)}px`;
+  }
+
+  function setHovered(key) {
+    const p = key && currentPois.find(q => q.key === key);
+    const next = p ? { key: p.key, x: p.x, y: p.y } : null;
+    if ((next && next.key) === (state.hovered && state.hovered.key)) return;
+    state.hovered = next;
+    positionLabel();
+  }
+
+  /** select a point (shows its label); selecting it again, or empty space, hides the label */
+  function selectPoint(key) {
+    const p = key && currentPois.find(q => q.key === key);
+    state.selected = (!p || (state.selected && state.selected.key === p.key)) ? null : { key: p.key, x: p.x, y: p.y };
+    state.hovered = null;
+    positionLabel();
+    scheduleRender();   // marker highlight + sidebar list
+  }
+
+  function syncViewFromPlot() {
+    const fl = gd._fullLayout;
+    if (fl && fl.xaxis && fl.yaxis) {
+      state.view.x = fl.xaxis.range.slice();
+      state.view.y = fl.yaxis.range.slice();
+    }
+  }
+
+  /* Desmos-style numbers: drawn next to the axes, pinned to the edge when an axis leaves the screen */
+  const axisEl = $('axisLabels');
+  function updateAxisLabels(xr, yr) {
+    const W = axisEl.clientWidth, H = axisEl.clientHeight, d = state.dtick;
+    if (!W || !H || !d) return;
+    const sx = (v) => (v - xr[0]) / (xr[1] - xr[0]) * W;
+    const sy = (v) => (yr[1] - v) / (yr[1] - yr[0]) * H;
+    const axisY = sy(0), axisX = sx(0);
+    const html = [];
+
+    // numbers on the x axis
+    const top = Math.min(H - 18, Math.max(4, axisY + 6));
+    const k0 = Math.ceil(xr[0] / d), k1 = Math.floor(xr[1] / d);
+    if (k1 - k0 < 400) for (let k = k0; k <= k1; k++) {
+      if (k === 0) continue;
+      const x = sx(k * d);
+      if (x < 14 || x > W - 14) continue;
+      html.push(`<span class="tk tk-x" style="left:${x.toFixed(1)}px;top:${top.toFixed(1)}px">${fmtTick(k * d, d)}</span>`);
+    }
+    // numbers on the y axis (left of the axis; on the right if there is no room; pinned to the edges)
+    let cls = 'tk-yr', left = axisX - 7;
+    if (left < 36) { cls = 'tk-yl'; left = Math.max(5, axisX + 7); }
+    if (axisX > W - 5) { cls = 'tk-yr'; left = W - 7; }
+    const j0 = Math.ceil(yr[0] / d), j1 = Math.floor(yr[1] / d);
+    if (j1 - j0 < 400) for (let j = j0; j <= j1; j++) {
+      if (j === 0) continue;
+      const y = sy(j * d);
+      if (y < 12 || y > H - 12) continue;
+      html.push(`<span class="tk ${cls}" style="left:${left.toFixed(1)}px;top:${y.toFixed(1)}px">${fmtTick(j * d, d)}</span>`);
+    }
+    // origin
+    if (axisX > 10 && axisX < W - 10 && axisY > 10 && axisY < H - 20) {
+      html.push(`<span class="tk tk-o" style="left:${(axisX - 6).toFixed(1)}px;top:${(axisY + 6).toFixed(1)}px">0</span>`);
+    }
+    axisEl.innerHTML = html.join('');
+  }
+
+  // special point closest to the mouse (screen pixels) – so points win over the curve under them
+  function nearestSpecial(e, maxPx = 14) {
+    const drag = gd.querySelector('.nsewdrag'), fl = gd._fullLayout;
+    if (!e || !drag || !fl) return null;
+    const r = drag.getBoundingClientRect();
+    let best = null, bestD = maxPx;
+    for (const sp of specialPoints) {
+      const d = Math.hypot(r.left + fl.xaxis.l2p(sp.x) - e.clientX, r.top + fl.yaxis.l2p(sp.y) - e.clientY);
+      if (d <= bestD) { bestD = d; best = sp; }
+    }
+    return best;
+  }
+
+  function attachPlotEvents() {
+    gd.on('plotly_relayout', (ev) => {
+      syncViewFromPlot();
+      if (gesture.active || gesture.busy) return;     // touch gesture in progress – full render when it ends
+      scheduleRender();
+    });
+    // live update of the axis numbers and the label while dragging with the mouse
+    gd.on('plotly_relayouting', (ev) => {
+      const xr = [ev['xaxis.range[0]'], ev['xaxis.range[1]']];
+      const yr = [ev['yaxis.range[0]'], ev['yaxis.range[1]']];
+      if (xr.every(fin) && yr.every(fin)) { updateAxisLabels(xr, yr); positionLabel(xr, yr); }
+    });
+    let forcingHover = false;
+    gd.on('plotly_hover', (ev) => {
+      const p = ev && ev.points && ev.points[0];
+      if (!p) return;
+      if (typeof p.customdata === 'string') { curveHover = false; setHovered(p.customdata); return; }
+      if (forcingHover) return;
+      const sp = nearestSpecial(ev.event);
+      if (sp) {   // a point of interest wins over the curve under it
+        forcingHover = true;
+        try { Plotly.Fx.hover(gd, [{ curveNumber: sp.curve, pointNumber: sp.point }]); } finally { forcingHover = false; }
+      } else {
+        curveHover = true; state.hovered = null; positionLabel();
+      }
+    });
+    gd.on('plotly_unhover', () => { curveHover = false; state.hovered = null; positionLabel(); });
+
+    // mouse click (desktop). Touch taps are handled by the touch code, which also blocks the
+    // emulated click that follows a tap, so a tap can never be handled twice.
+    let downAt = null;
+    gd.addEventListener('mousedown', (e) => { downAt = { x: e.clientX, y: e.clientY }; }, true);
+    gd.addEventListener('click', (e) => {
+      if (Date.now() - lastTouchAt < 800) return;
+      if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return;   // was a drag
+      const sp = nearestSpecial(e, 14);
+      if (sp) selectPoint(sp.key);
+      else if (state.selected) selectPoint(null);
+    });
+
+    // live cursor coordinates
+    const readout = $('readout');
+    gd.addEventListener('mousemove', (e) => {
+      // point of interest under the mouse -> its label (not while dragging)
+      if (!e.buttons && !gesture.active) {
+        const sp = nearestSpecial(e, 14);
+        setHovered(sp ? sp.key : null);
+      }
+      const drag = gd.querySelector('.nsewdrag');
+      if (!drag) return;
+      const r = drag.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+      if (fx < 0 || fx > 1 || fy < 0 || fy > 1) { readout.classList.remove('show'); return; }
+      const fl = gd._fullLayout;
+      const [xa, xb] = fl.xaxis.range, [ya, yb] = fl.yaxis.range;
+      const x = xa + fx * (xb - xa), y = yb - fy * (yb - ya);
+      const digits = Math.max(0, Math.min(6, 2 - Math.floor(Math.log10(Math.abs(xb - xa) / 10))));
+      readout.textContent = `x: ${x.toFixed(digits)},  y: ${y.toFixed(digits)}`;
+      readout.classList.add('show');
+    });
+    gd.addEventListener('mouseleave', () => {
+      readout.classList.remove('show');
+      curveHover = false; state.hovered = null; positionLabel();
+    });
+  }
+
+  /* =========================================================
+     Touch: one finger = pan, two fingers = pinch zoom, tap = select a point
+     ========================================================= */
+  const gesture = { active: false, busy: false, start: null, cur: null, sent: null, tap: null };
+  let lastTouchAt = 0;
+
+  const plotRect = () => (gd.querySelector('.nsewdrag') || gd).getBoundingClientRect();
+  function liveRanges() {
+    if (gesture.cur) return { x: gesture.cur.x.slice(), y: gesture.cur.y.slice() };
+    const fl = gd._fullLayout;
+    return { x: fl.xaxis.range.slice(), y: fl.yaxis.range.slice() };
+  }
+  function touchInfo(list, r) {
+    const pts = [...list].map(t => ({ x: t.clientX - r.left, y: t.clientY - r.top }));
+    if (pts.length >= 2) {
+      return {
+        mid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
+        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+      };
+    }
+    return { mid: pts[0], dist: 0 };
+  }
+  // remember the view and finger positions when the number of fingers changes
+  function baseline(touches) {
+    const r = plotRect(), info = touchInfo(touches, r), v = liveRanges();
+    gesture.start = { x: v.x, y: v.y, mid: info.mid, dist: info.dist, n: Math.min(2, touches.length), W: r.width, H: r.height };
+  }
+
+  function onTouchStart(e) {
+    if (!plotReady) return;
+    e.preventDefault(); e.stopPropagation();    // keeps Safari from zooming the page and Plotly from double-handling
+    lastTouchAt = Date.now();
+    const first = !gesture.active;
+    gesture.active = true;
+    baseline(e.touches);
+    if (first && e.touches.length === 1) {
+      const t = e.touches[0];
+      gesture.tap = { x: t.clientX, y: t.clientY, t: Date.now() };
+    } else gesture.tap = null;
+  }
+
+  function onTouchMove(e) {
+    if (!gesture.active || !gesture.start) return;
+    e.preventDefault(); e.stopPropagation();
+    if (gesture.tap) {
+      const t = e.touches[0];
+      if (Math.hypot(t.clientX - gesture.tap.x, t.clientY - gesture.tap.y) < 8) return;
+      gesture.tap = null;
+    }
+    const s = gesture.start;
+    if (Math.min(2, e.touches.length) !== s.n) { baseline(e.touches); return; }
+    const info = touchInfo(e.touches, plotRect());
+    const k = s.n === 2 && s.dist > 10 && info.dist > 10 ? s.dist / info.dist : 1;   // >1 = zoom out
+    const wx0 = s.x[1] - s.x[0], wy0 = s.y[1] - s.y[0];
+    const wx = wx0 * k, wy = wy0 * k;
+    if (wx < 1e-6 || wx > 1e7) return;
+    // the data point that was under the finger(s) stays under the finger(s)
+    const dataX = s.x[0] + (s.mid.x / s.W) * wx0;
+    const dataY = s.y[1] - (s.mid.y / s.H) * wy0;
+    const x0 = dataX - (info.mid.x / s.W) * wx;
+    const y1 = dataY + (info.mid.y / s.H) * wy;
+    gesture.cur = { x: [x0, x0 + wx], y: [y1 - wy, y1] };
+    pumpGesture();
+  }
+
+  function onTouchEnd(e) {
+    if (!gesture.active) return;
+    e.preventDefault(); e.stopPropagation();
+    lastTouchAt = Date.now();
+    if (e.touches.length) { gesture.tap = null; baseline(e.touches); return; }
+    gesture.active = false;
+    const tap = gesture.tap;
+    gesture.tap = null;
+    if (tap && e.type === 'touchend' && Date.now() - tap.t < 500) {
+      const t = e.changedTouches[0];
+      const sp = nearestSpecial({ clientX: t.clientX, clientY: t.clientY }, 24);   // bigger target for fingers
+      if (sp) selectPoint(sp.key);
+      else if (state.selected) selectPoint(null);
+    }
+    if (!gesture.busy) {
+      if (gesture.cur && gesture.cur !== gesture.sent) pumpGesture();
+      else if (gesture.cur) endGesture();
+    }
+  }
+
+  // applies the newest gesture view (one Plotly update at a time, the latest always wins)
+  function pumpGesture() {
+    if (gesture.busy || !gesture.cur || gesture.cur === gesture.sent) return;
+    const r = gesture.cur;
+    gesture.sent = r;
+    gesture.busy = true;
+    const d = niceStep(90 * (r.x[1] - r.x[0]) / (plotRect().width || 1));
+    const md = minorStep(d);
+    Plotly.relayout(gd, {
+      'xaxis.range': r.x.slice(), 'yaxis.range': r.y.slice(),
+      'xaxis.dtick': d, 'yaxis.dtick': d, 'xaxis.minor.dtick': md, 'yaxis.minor.dtick': md,
+    }).then(() => {
+      state.dtick = d;
+      updateAxisLabels(r.x, r.y);      // numbers follow the pinch / drag
+      positionLabel(r.x, r.y);
+    }).catch(() => {}).finally(() => {
+      gesture.busy = false;
+      if (gesture.cur !== gesture.sent) requestAnimationFrame(pumpGesture);
+      else if (!gesture.active) endGesture();
+    });
+  }
+
+  function endGesture() {
+    gesture.cur = null; gesture.sent = null;
+    syncViewFromPlot();
+    scheduleRender();      // re-sample curves and recompute the points for the new view
+  }
+
+  const touchOpts = { passive: false, capture: true };
+  gd.addEventListener('touchstart', onTouchStart, touchOpts);
+  gd.addEventListener('touchmove', onTouchMove, touchOpts);
+  gd.addEventListener('touchend', onTouchEnd, touchOpts);
+  gd.addEventListener('touchcancel', onTouchEnd, touchOpts);
+  // iOS Safari page-zoom gestures
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
+    $('stage').addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  }
+
+  /* zoom controls */
+  function zoomBy(factor) {
+    syncViewFromPlot();
+    const { x, y } = state.view;
+    const cx = (x[0] + x[1]) / 2, cy = (y[0] + y[1]) / 2;
+    const hx = (x[1] - x[0]) / 2 * factor, hy = (y[1] - y[0]) / 2 * factor;
+    Plotly.relayout(gd, { 'xaxis.range': [cx - hx, cx + hx], 'yaxis.range': [cy - hy, cy + hy] });
+  }
+  $('zoomIn').addEventListener('click', () => zoomBy(0.6));
+  $('zoomOut').addEventListener('click', () => zoomBy(1 / 0.6));
+  $('zoomHome').addEventListener('click', () => {
+    Plotly.relayout(gd, { 'xaxis.range': DEFAULT_VIEW.x.slice(), 'yaxis.range': DEFAULT_VIEW.y.slice() });
+  });
+
+  new ResizeObserver(() => {
+    if (!plotReady) return;
+    Plotly.Plots.resize(gd).then(() => { syncViewFromPlot(); scheduleRender(); });
+  }).observe($('stage'));
+
+  /* =========================================================
+     Image → function (local OCR in the browser: js/ocr/math-ocr.js)
+     ========================================================= */
+  const ocrStatus = $('ocrStatus'), ocrText = $('ocrText'), ocrThumb = $('ocrThumb'), ocrSpinner = $('ocrSpinner');
+  const btnCamera = $('btnCamera'), btnUpload = $('btnUpload');
+  let ocrBusy = false;
+  let ocrGen = 0;          // bumped by "ניקוי" – a recognition started before it is ignored
+
+  btnCamera.addEventListener('click', () => $('fileCamera').click());
+  btnUpload.addEventListener('click', () => $('fileUpload').click());
+  // choosing a picture takes a few seconds – use them to load the engine in the background
+  for (const b of [btnCamera, btnUpload]) b.addEventListener('click', () => { startEngine().catch(() => {}); });
+  for (const id of ['fileCamera', 'fileUpload']) {
+    $(id).addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (file) handleImage(file);
+    });
+  }
+
+  const ocrCard = $('ocrCard');
+  const panel = document.querySelector('.panel');
+  const hasFile = (dt) => dt && [...(dt.items || [])].some(it => it.kind === 'file');
+  panel.addEventListener('dragover', (e) => { if (hasFile(e.dataTransfer)) { e.preventDefault(); ocrCard.classList.add('drag'); } });
+  panel.addEventListener('dragleave', (e) => { if (!panel.contains(e.relatedTarget)) ocrCard.classList.remove('drag'); });
+  panel.addEventListener('drop', (e) => {
+    ocrCard.classList.remove('drag');
+    const file = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith('image/'));
+    if (file) { e.preventDefault(); handleImage(file); }
+  });
+  document.addEventListener('paste', (e) => {
+    const item = [...(e.clipboardData?.items || [])].find(it => it.kind === 'file' && it.type.startsWith('image/'));
+    if (item) { e.preventDefault(); handleImage(item.getAsFile()); }
+  });
+
+  /* ---------- the chosen area -> canvas for the recognizer ---------- */
+  const MAX_SIDE = 1024;          // longest side in pixels (the model works at 384×384 anyway)
+
+  // decode with createImageBitmap (fast, honours EXIF rotation); fall back to <img> (e.g. HEIC on Safari)
+  async function decodeImage(file) {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      return { src: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close && bmp.close() };
+    } catch (_) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return { src: img, w: img.naturalWidth, h: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        throw e;
+      }
+    }
+  }
+
+  /** draws the chosen area (or the whole image) on a hidden canvas; nothing is uploaded anywhere */
+  function cropToCanvas(im, area) {
+    const sx = area ? area.x : 0, sy = area ? area.y : 0;
+    const sw = area ? area.w : im.w, sh = area ? area.h : im.h;
+    const s = Math.min(1, MAX_SIDE / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');      // hidden, never attached to the page
+    canvas.width = Math.max(1, Math.round(sw * s));
+    canvas.height = Math.max(1, Math.round(sh * s));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);   // transparent PNG -> white
+    ctx.drawImage(im.src, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    return { canvas, preview: canvas.toDataURL('image/jpeg', 0.7), cropped: !!area, size: `${canvas.width}×${canvas.height}` };
+  }
+
+  /* ---------- local engine: status line, preloading, progress ---------- */
+  const ocrEngine = $('ocrEngine'), ocrEngineText = $('ocrEngineText'), ocrPreload = $('ocrPreload');
+  const ocrProgress = $('ocrProgress'), ocrProgressBar = $('ocrProgressBar');
+  const ENGINE_TEXT = {
+    idle: 'הזיהוי רץ על המכשיר שלכם, בלי שרת. בשימוש הראשון יורד מנוע זיהוי.',
+    cached: 'מנוע הזיהוי שמור בדפדפן – הזיהוי יעבוד גם בלי אינטרנט.',
+    loading: 'טוען מנוע זיהוי מתמטי...',
+    ready: 'מנוע הזיהוי מוכן ✓ (רץ על המכשיר שלכם)',
+    error: 'מנוע הזיהוי לא נטען. אפשר לנסות שוב.',
+    unsupported: 'הדפדפן הזה לא תומך בזיהוי מקומי. אפשר להקליד את הפונקציה.',
+  };
+  function setEngineUI(mode, text) {
+    ocrEngine.classList.toggle('ready', mode === 'ready' || mode === 'cached');
+    ocrEngine.classList.toggle('loading', mode === 'loading');
+    ocrEngine.classList.toggle('error', mode === 'error' || mode === 'unsupported');
+    ocrEngineText.textContent = text || ENGINE_TEXT[mode] || '';
+    ocrPreload.hidden = !(mode === 'idle' || mode === 'error');
+    ocrPreload.textContent = mode === 'error' ? 'נסו שוב' : 'הורדה מראש (כ-150MB)';
+  }
+  const mb = (n) => `${Math.round(n / 1e6)}MB`;
+
+  // the module is a <script type="module">: it may arrive a moment after this script
+  function getOcr() {
+    if (window.MathOCR) return Promise.resolve(window.MathOCR);
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(errorWith('קובץ מודול הזיהוי לא נטען (js/ocr/math-ocr.js).', 'module timeout')), 15000);
+      window.addEventListener('mathocr:ready', () => { clearTimeout(t); resolve(window.MathOCR); }, { once: true });
+    });
+  }
+
+  /** starts loading the engine (once); onProgress gets { loaded, total, percent } */
+  async function startEngine(onProgress) {
+    const ocr = await getOcr();
+    if (!ocr.isSupported()) { setEngineUI('unsupported'); throw errorWith(ENGINE_TEXT.unsupported); }
+    if (ocr.state !== 'ready') setEngineUI('loading');
+    try {
+      await ocr.load((p) => {
+        if (p.total) setEngineUI('loading', `${ENGINE_TEXT.loading} ${p.percent}%`);
+        if (onProgress) onProgress(p);
+      });
+      setEngineUI('ready');
+      return ocr;
+    } catch (err) {
+      setEngineUI('error');
+      throw err;
+    }
+  }
+
+  // on page load: a cached engine costs no download -> warm it up quietly when the browser is idle
+  (async () => {
+    try {
+      const ocr = await getOcr();
+      if (!ocr.isSupported()) { setEngineUI('unsupported'); return; }
+      if (await ocr.isCached()) {
+        setEngineUI('cached');
+        const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
+        idle(() => startEngine().catch(() => {}));
+      } else setEngineUI('idle');
+    } catch (_) { setEngineUI('error'); }
+  })();
+
+  // "הורדה מראש": the teacher can download the engine before the lesson
+  ocrPreload.addEventListener('click', () => { startEngine().catch((err) => toast(err.message || ENGINE_TEXT.error, true)); });
+
+  /* ---------- crop tool (touch + mouse) ---------- */
+  const cropModal = $('cropModal'), cropStage = $('cropStage'), cropCanvas = $('cropCanvas'), cropSel = $('cropSel');
+  let crop = null;        // { im, rect (0..1 of the image), resolve, W, H }
+  let cropDrag = null;
+
+  /** opens the crop window; resolves with {x,y,w,h} in image pixels, null = whole image, 'cancel' */
+  function openCropper(im) {
+    return new Promise((resolve) => {
+      // no box at first: the user's first drag draws it around the equation
+      crop = { im, resolve, rect: null, W: 0, H: 0 };
+      cropModal.hidden = false;
+      document.body.style.overflow = 'hidden';
+      layoutCropper();
+      cropModal.focus({ preventScroll: true });     // keyboard: Enter = scan the box, Esc = cancel
+    });
+  }
+
+  function closeCropper(result) {
+    if (!crop) return;
+    const { resolve, rect, im } = crop;
+    crop = null; cropDrag = null;
+    cropModal.hidden = true;
+    document.body.style.overflow = '';
+    if (result === 'area' && rect) {
+      const x = Math.round(rect.x * im.w), y = Math.round(rect.y * im.h);
+      resolve({ x, y, w: Math.max(1, Math.min(im.w - x, Math.round(rect.w * im.w))), h: Math.max(1, Math.min(im.h - y, Math.round(rect.h * im.h))) });
+    } else resolve(result === 'area' ? null : result);   // null (whole image) or 'cancel'
+  }
+
+  function layoutCropper() {
+    if (!crop) return;
+    const { im } = crop;
+    const sw = cropStage.clientWidth - 32, sh = cropStage.clientHeight - 24;
+    const s = Math.min(sw / im.w, sh / im.h, 3);
+    crop.W = Math.max(1, Math.round(im.w * s));
+    crop.H = Math.max(1, Math.round(im.h * s));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cropCanvas.width = Math.round(crop.W * dpr);
+    cropCanvas.height = Math.round(crop.H * dpr);
+    cropCanvas.style.width = `${crop.W}px`;
+    cropCanvas.style.height = `${crop.H}px`;
+    const ctx = cropCanvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(im.src, 0, 0, cropCanvas.width, cropCanvas.height);
+    drawCropSel();
+  }
+
+  function drawCropSel() {
+    const { rect, W, H } = crop;
+    cropSel.hidden = !rect;
+    $('cropHint').hidden = !!rect;
+    $('cropScan').disabled = !rect;
+    if (!rect) return;
+    cropSel.style.left = `${rect.x * W}px`;
+    cropSel.style.top = `${rect.y * H}px`;
+    cropSel.style.width = `${rect.w * W}px`;
+    cropSel.style.height = `${rect.h * H}px`;
+  }
+
+  const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+  function cropPoint(e) {          // pointer position in canvas pixels, clamped to the image
+    const r = cropCanvas.getBoundingClientRect();
+    return { x: clampN(e.clientX - r.left, 0, crop.W), y: clampN(e.clientY - r.top, 0, crop.H) };
+  }
+  function setCropPx(x, y, w, h) {
+    crop.rect = { x: x / crop.W, y: y / crop.H, w: w / crop.W, h: h / crop.H };
+    drawCropSel();
+  }
+
+  cropStage.addEventListener('pointerdown', (e) => {
+    if (!crop || cropDrag || !e.isPrimary) return;
+    e.preventDefault();
+    const p = cropPoint(e);
+    const { rect, W, H } = crop;
+    const r = rect ? { x: rect.x * W, y: rect.y * H, w: rect.w * W, h: rect.h * H } : { x: -1e4, y: -1e4, w: 0, h: 0 };
+    const corners = { nw: [r.x, r.y], ne: [r.x + r.w, r.y], sw: [r.x, r.y + r.h], se: [r.x + r.w, r.y + r.h] };
+    const opposite = { nw: 'se', ne: 'sw', sw: 'ne', se: 'nw' };
+    let hit = null, best = e.pointerType === 'mouse' ? 14 : 30;      // bigger target for fingers
+    for (const [k, [cx, cy]] of Object.entries(corners)) {
+      const d = Math.hypot(p.x - cx, p.y - cy);
+      if (d <= best) { best = d; hit = k; }
+    }
+    const prev = rect ? { ...rect } : null;
+    if (hit) cropDrag = { mode: 'resize', anchor: corners[opposite[hit]], prev };
+    else if (p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) cropDrag = { mode: 'move', off: { x: p.x - r.x, y: p.y - r.y }, w: r.w, h: r.h, prev };
+    else cropDrag = { mode: 'new', anchor: [p.x, p.y], prev };
+    cropStage.setPointerCapture(e.pointerId);
+  });
+
+  cropStage.addEventListener('pointermove', (e) => {
+    if (!crop || !cropDrag || !e.isPrimary) return;
+    e.preventDefault();
+    const p = cropPoint(e);
+    if (cropDrag.mode === 'move') {
+      const x = clampN(p.x - cropDrag.off.x, 0, crop.W - cropDrag.w);
+      const y = clampN(p.y - cropDrag.off.y, 0, crop.H - cropDrag.h);
+      setCropPx(x, y, cropDrag.w, cropDrag.h);
+    } else {
+      const [ax, ay] = cropDrag.anchor;
+      setCropPx(Math.min(ax, p.x), Math.min(ay, p.y), Math.abs(p.x - ax), Math.abs(p.y - ay));
+    }
+  });
+
+  const endCropDrag = (e) => {
+    if (!crop || !cropDrag || !e.isPrimary) return;
+    // a tap or a too-small box keeps the previous selection
+    if (!crop.rect || crop.rect.w * crop.W < 16 || crop.rect.h * crop.H < 16) { crop.rect = cropDrag.prev; drawCropSel(); }
+    cropDrag = null;
+  };
+  cropStage.addEventListener('pointerup', endCropDrag);
+  cropStage.addEventListener('pointercancel', endCropDrag);
+
+  $('cropScan').addEventListener('click', () => closeCropper('area'));
+  $('cropFull').addEventListener('click', () => closeCropper(null));
+  $('cropCancel').addEventListener('click', () => closeCropper('cancel'));
+  document.addEventListener('keydown', (e) => {
+    if (!crop) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeCropper('cancel'); }
+    if (e.key === 'Enter' && crop.rect && document.activeElement !== $('cropFull') && document.activeElement !== $('cropCancel')) { e.preventDefault(); closeCropper('area'); }
+  });
+  window.addEventListener('resize', () => { if (crop) layoutCropper(); });
+
+  // mode: 'idle' | 'loading' | 'done' | 'error'
+  function setOcrUI(mode, text, preview, sub) {
+    if (preview) ocrThumb.src = preview;
+    ocrText.textContent = text || '';
+    $('ocrSub').textContent = sub || '';
+    ocrStatus.classList.toggle('show', mode !== 'idle');
+    ocrStatus.classList.toggle('error', mode === 'error');
+    ocrSpinner.style.display = mode === 'loading' ? '' : 'none';
+    if (mode !== 'loading') ocrProgress.hidden = true;
+    // lock the upload buttons while a recognition is running (no double submits)
+    const busy = mode === 'loading';
+    btnCamera.disabled = btnUpload.disabled = busy;
+    ocrCard.classList.toggle('busy', busy);
+    ocrCard.setAttribute('aria-busy', String(busy));
+  }
+
+  function errorWith(message, details) {
+    const e = new Error(message);
+    e.details = details || '';
+    return e;
+  }
+
+  async function handleImage(file) {
+    if (ocrBusy) { toast('כבר מזהה תמונה – רגע אחד…'); return; }
+    if (file.type && !file.type.startsWith('image/')) { toast('יש לבחור קובץ תמונה', true); return; }
+    ocrBusy = true;
+    const gen = ++ocrGen;
+    const stale = () => gen !== ocrGen;
+    let payload = null, im = null;
+    try {
+      // 1. open the image and let the user mark the equation
+      try { im = await decodeImage(file); } catch (_) { im = null; }
+      if (stale()) return;
+      if (!im) throw errorWith('הדפדפן לא הצליח לפתוח את התמונה. נסו לצלם שוב או לשמור אותה כ-JPG / PNG.', file.type || 'unknown type');
+      const choice = await openCropper(im);
+      if (stale()) return;
+      if (choice === 'cancel') { setOcrUI('idle'); return; }
+      payload = cropToCanvas(im, choice);
+      if (stale()) return;
+
+      // 2. make sure the engine is loaded (first time: download with a progress bar)
+      const what = payload.cropped ? 'אזור נבחר' : 'תמונה מלאה';
+      const ocr = await getOcr();
+      if (ocr.state !== 'ready') {
+        setOcrUI('loading', ENGINE_TEXT.loading, payload.preview, 'מתבצעת פעם אחת בלבד – בפעם הבאה הזיהוי יהיה מיידי.');
+        ocrProgress.hidden = false;
+        ocrProgressBar.style.width = '0%';
+        await startEngine((p) => {
+          if (stale() || !p.total) return;
+          ocrProgressBar.style.width = `${p.percent}%`;
+          ocrText.textContent = `${ENGINE_TEXT.loading} ${p.percent}%`;
+          $('ocrSub').textContent = `${mb(p.loaded)} מתוך ${mb(p.total)} · פעם אחת בלבד, אחר כך נשמר בדפדפן`;
+        });
+        if (stale()) return;
+      }
+
+      // 3. recognize on this device
+      const t0 = performance.now();
+      setOcrUI('loading', 'מזהה משוואה...', payload.preview, `${what} · ${payload.size} · על המכשיר`);
+      let result;
+      try {
+        result = await ocr.recognize(payload.canvas);
+      } catch (err) {
+        if (stale()) return;
+        throw errorWith(err.message || 'הזיהוי נכשל', err.details || '');
+      }
+      if (stale()) return;
+
+      // 4. LaTeX -> plain text -> the same normalizer as typed input
+      let norm;
+      try { norm = NZ.normalize(result.plain); }
+      catch (e) { throw errorWith(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${result.latex.slice(0, 200)}`); }
+      if (!norm) throw errorWith('לא זוהתה פונקציה בתמונה', `LaTeX: ${result.latex.slice(0, 200)}`);
+      const expr = ocr.tidyParens(norm.display);
+      let fn = state.fns.find(f => !f.expr.trim());
+      if (fn) setExprOnRow(fn, expr); else fn = addFunction(expr);
+      if (!fn.visible) { fn.visible = true; fn.el.classList.remove('hidden'); }
+      syncParams(); scheduleRender(); save();
+      fn.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+      const params = fn.params.map(glyph);
+      const secs = ((performance.now() - t0) / 1000).toFixed(1);
+      const cleanNote = result.photo ? ' · צללים ורקע נוקו' : '';
+      setOcrUI('done', 'זוהתה הפונקציה: ', result.preview || payload.preview, `${what} · ${secs} שניות · זוהה על המכשיר${cleanNote}`);
+      const exprEl = document.createElement('span');          // math stays left-to-right inside the Hebrew line
+      exprEl.className = 'ltr';
+      exprEl.dir = 'ltr';
+      exprEl.textContent = expr;
+      ocrText.appendChild(exprEl);
+      if (fn.error) toast('הביטוי שזוהה דורש תיקון קטן – אפשר לערוך אותו בשדה', true);
+      else toast(params.length ? `הפונקציה שורטטה · נוצרו סליידרים: ${params.join(', ')}` : 'הפונקציה זוהתה ושורטטה');
+      setTimeout(() => { if (!ocrBusy && gen === ocrGen) setOcrUI('idle'); }, 8000);
+    } catch (err) {
+      if (stale()) return;
+      // keep the exact reason on screen (until the next attempt) so it can be read / reported
+      setOcrUI('error', err.message || 'הזיהוי נכשל', payload && payload.preview, err.details || '');
+      toast(err.message || 'הזיהוי נכשל', true);
+    } finally {
+      if (im) im.done();
+      if (!stale()) {
+        ocrBusy = false;
+        btnCamera.disabled = btnUpload.disabled = false;
+      }
+    }
+  }
+
+  /* =========================================================
+     Misc UI
+     ========================================================= */
+  let toastTimer;
+  function toast(msg, isError) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.toggle('error', !!isError);
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), isError ? 5200 : 3000);
+  }
+
+  /* =========================================================
+     "ניקוי" – reset everything and start over
+     ========================================================= */
+  const clearConfirm = $('clearConfirm');
+  let clearConfirmTimer;
+
+  function hideClearConfirm() {
+    clearConfirm.hidden = true;
+    clearTimeout(clearConfirmTimer);
+  }
+
+  $('btnClear').addEventListener('click', () => {
+    const filled = state.fns.filter(f => f.expr.trim()).length;
+    if (filled > 2) {          // many functions – ask once, quickly
+      $('clearConfirmText').textContent = `למחוק את כל ${filled} הפונקציות ולהתחיל מחדש?`;
+      clearConfirm.hidden = false;
+      $('clearYes').focus();
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = setTimeout(hideClearConfirm, 7000);
+    } else {
+      resetAll();
+    }
+  });
+  $('clearYes').addEventListener('click', () => { hideClearConfirm(); resetAll(); });
+  $('clearNo').addEventListener('click', hideClearConfirm);
+  clearConfirm.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideClearConfirm(); });
+
+  function resetAll() {
+    // 1. stop animations, remove every parameter / slider (and remembered values)
+    for (const p of state.params.values()) p.playing = false;
+    state.params.clear();
+    savedParams = {};
+    paramsEl.innerHTML = '';
+
+    // 2. remove every function row
+    for (const fn of state.fns) fn.el.remove();
+    state.fns = [];
+    state.nextId = 1;
+
+    // 3. points of interest and any open label / tooltip
+    state.selected = null;
+    state.hovered = null;
+    curveHover = false;
+    currentPois = [];
+    specialPoints = [];
+    positionLabel();
+    if (plotReady) Plotly.Fx.unhover(gd);
+
+    if (crop) closeCropper('cancel');
+    // 4. image input: cancel a running recognition and clear the file inputs,
+    //    so choosing the very same image again triggers a new recognition
+    ocrGen++;                 // a recognition still running on the device is ignored when it ends
+    ocrBusy = false;
+    $('fileCamera').value = '';
+    $('fileUpload').value = '';
+    setOcrUI('idle');
+    ocrThumb.removeAttribute('src');
+
+    // 5. one empty function, ready for typing
+    const fn = addFunction('');
+    syncParams();
+
+    // 6. default view around the origin
+    state.view = { x: DEFAULT_VIEW.x.slice(), y: DEFAULT_VIEW.y.slice() };
+    if (plotReady) Plotly.relayout(gd, { 'xaxis.range': DEFAULT_VIEW.x.slice(), 'yaxis.range': DEFAULT_VIEW.y.slice() });
+    scheduleRender();
+
+    save();
+    $('scroll').scrollTop = 0;
+    fn.el.querySelector('.fn-input').focus({ preventScroll: true });
+    toast('המערכת נוקתה – אפשר להתחיל מחדש');
+  }
+
+  $('btnAdd').addEventListener('click', () => {
+    const fn = addFunction('');
+    fn.el.querySelector('.fn-input').focus();
+    save();
+  });
+
+  const chips = $('chips');
+  EXAMPLES.forEach(ex => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = ex;
+    b.addEventListener('click', () => {
+      let fn = state.fns.find(f => !f.expr.trim());
+      if (fn) setExprOnRow(fn, ex); else fn = addFunction(ex);
+      syncParams(); scheduleRender(); save();
+    });
+    chips.appendChild(b);
+  });
+
+  for (const [id, key] of [['optExtrema', 'extrema'], ['optIntercepts', 'intercepts'], ['optIntersections', 'intersections']]) {
+    $(id).addEventListener('change', (e) => { state.show[key] = e.target.checked; scheduleRender(); save(); });
+  }
+
+  /* persistence (per browser) */
+  let saveTimer;
+  function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  function save() {
+    try {
+      const params = {};
+      for (const p of state.params.values()) params[p.name] = { value: p.value, min: p.min, max: p.max };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        fns: state.fns.map(f => ({ expr: f.expr, color: f.color, visible: f.visible })),
+        params, show: state.show,
+      }));
+    } catch (_) { /* storage unavailable */ }
+  }
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      return d && Array.isArray(d.fns) ? d : null;
+    } catch (_) { return null; }
+  }
+
+  /* =========================================================
+     Boot
+     ========================================================= */
+  const saved = load();
+  if (saved && saved.fns.length) {
+    savedParams = saved.params || {};
+    Object.assign(state.show, saved.show || {});
+    $('optExtrema').checked = state.show.extrema;
+    $('optIntercepts').checked = state.show.intercepts;
+    $('optIntersections').checked = state.show.intersections;
+    saved.fns.forEach(f => addFunction(String(f.expr || ''), { color: f.color, visible: f.visible }));
+  } else {
+    addFunction('x^3 - 3x');
+    addFunction('ax + b');
+    addFunction('');
+  }
+  syncParams();
+  render();
+})();
+</script>
+</body>
+</html>
