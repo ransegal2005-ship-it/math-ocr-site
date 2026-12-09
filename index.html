@@ -187,7 +187,13 @@
     width:18px;height:18px;border-radius:50%;background:var(--c);border:2.5px solid var(--c);
     transition:background .15s;
   }
-  .fn.hidden .fn-swatch span{background:#fff}
+  .fn.hidden .fn-swatch span{background:var(--panel)}
+  .fn-swatch{border-radius:50%;transition:background .15s}
+  .fn-swatch:hover{background:var(--line-2)}
+  .fn-swatch:hover span{transform:scale(1.08)}
+  .fn-swatch span{transition:background .15s, transform .15s}
+  .fn-swatch[aria-expanded="true"]{background:var(--line-2)}
+  .fn-swatch:focus-visible, .fn-eye:focus-visible, .swatch-pop button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .fn-expr{flex:1;display:flex;align-items:baseline;gap:6px;min-width:0;direction:ltr}
   .fn-name{font-family:var(--mono);font-size:14px;color:var(--ink-3);white-space:nowrap;flex:none}
   .fn-name sub{font-size:10px}
@@ -206,6 +212,40 @@
     display:grid;place-items:center;flex:none;opacity:.7;
   }
   .fn-del:hover{background:#fdecec;color:var(--danger);opacity:1}
+  .fn-head > .fn-eye{margin-top:4px}
+  .fn-eye{
+    width:30px;height:30px;border-radius:8px;border:none;background:transparent;color:var(--ink-3);
+    display:grid;place-items:center;flex:none;opacity:.7;transition:background .15s, color .15s, opacity .15s;
+  }
+  .fn-eye:hover{background:var(--line-2);color:var(--ink-2);opacity:1}
+  .fn-eye .eye-off{display:none}
+  .fn.hidden .fn-eye{opacity:1;color:var(--ink-2)}
+  .fn.hidden .fn-eye .eye-on{display:none}
+  .fn.hidden .fn-eye .eye-off{display:block}
+
+  /* invalid formula: subtle red frame around the field + small warning line */
+  .fn-expr{border:1px solid transparent;border-radius:8px;padding:0 6px;margin:0 -6px;transition:border-color .15s, box-shadow .15s}
+  .fn.invalid .fn-expr{border-color:rgba(210,60,60,.55);box-shadow:0 0 0 3px rgba(210,60,60,.08)}
+  .fn-msg.error{display:none;align-items:flex-start;gap:6px}
+  .fn-msg.error.show{display:flex}
+  .fn-msg .warn-ic{flex:none;margin-top:2px}
+
+  /* colour palette popover */
+  .swatch-pop{
+    position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 8px 28px rgba(16,24,40,.16);padding:10px;display:grid;grid-template-columns:repeat(4, 28px);gap:8px;
+    animation:popIn .12s ease-out;
+  }
+  .swatch-pop[hidden]{display:none}
+  @keyframes popIn{from{opacity:0;transform:translateY(-4px) scale(.97)}to{opacity:1;transform:none}}
+  .swatch-pop button{
+    width:28px;height:28px;border-radius:50%;border:none;padding:0;background:var(--sc);
+    display:grid;place-items:center;color:#fff;transition:transform .12s;
+  }
+  .swatch-pop button:hover{transform:scale(1.12)}
+  .swatch-pop button svg{opacity:0}
+  .swatch-pop button[aria-checked="true"]{box-shadow:0 0 0 2px var(--panel), 0 0 0 4px var(--sc)}
+  .swatch-pop button[aria-checked="true"] svg{opacity:1}
   .fn-msg{display:none;font-size:12.5px;padding:0 16px 8px 44px}
   .fn-msg.show{display:block}
   .fn-msg.error{color:var(--danger)}
@@ -754,7 +794,8 @@
         if (t.v === '(') depth++;
         if (t.v === ')' && --depth < 0) break;
       }
-      if (depth !== 0) fail('הסוגריים בביטוי אינם מאוזנים');
+      if (depth > 0) fail(depth === 1 ? 'חסרה סגירת סוגריים' : `חסרות ${depth} סגירות סוגריים`);
+      if (depth < 0) fail('יש סגירת סוגריים מיותרת, בלי פתיחה מתאימה');
       if (prefixVar) {
         const pv = splitWord(prefixVar);
         prefixVar = pv.length === 1 ? pv[0].v : prefixVar;
@@ -812,7 +853,12 @@
 
     let node;
     try { node = M.parse(r.mathjs); }
-    catch (_) { return { error: 'הביטוי לא תקין – בדקו סוגריים וסימנים' }; }
+    catch (_) {
+      const t = String(raw).trim();
+      if (/[-+*/^]$/.test(t)) return { error: 'הביטוי מסתיים בסימן פעולה – חסר משהו אחריו' };
+      if (/\(\s*\)/.test(t)) return { error: 'יש סוגריים ריקים – חסר ביטוי בתוכם' };
+      return { error: 'הביטוי לא תקין – בדקו סוגריים וסימנים' };
+    }
 
     let bad = null;
     node.traverse((n) => {
@@ -1055,16 +1101,20 @@
     row.style.setProperty('--c', fn.color);
     row.innerHTML = `
       <div class="fn-head">
-        <button type="button" class="fn-swatch" title="הסתרה / הצגה" aria-label="הסתרה או הצגה של הפונקציה"><span></span></button>
+        <button type="button" class="fn-swatch" title="בחירת צבע" aria-label="בחירת צבע לפונקציה" aria-haspopup="true" aria-expanded="false"><span></span></button>
         <div class="fn-expr">
           <span class="fn-name"></span>
           <textarea class="fn-input" rows="1" dir="ltr" enterkeyhint="done" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="x^2 - 4x + 3" aria-label="ביטוי הפונקציה"></textarea>
         </div>
+        <button type="button" class="fn-eye" aria-pressed="false">
+          <svg class="eye-on" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.8"/></svg>
+          <svg class="eye-off" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10.6 5.6A10 10 0 0 1 12 5.5C18 5.5 21.5 12 21.5 12a17 17 0 0 1-2.6 3.4M6.3 7.4C3.9 9.1 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1.1M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2M4 4l16 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
         <button type="button" class="fn-del" title="מחיקה" aria-label="מחיקת הפונקציה">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
       </div>
-      <div class="fn-msg"></div>
+      <div class="fn-msg" role="status" aria-live="polite"></div>
       <ul class="fn-points"></ul>`;
     const input = row.querySelector('.fn-input');
     input.value = fn.expr;
@@ -1086,19 +1136,24 @@
       if (next) next.el.querySelector('.fn-input').focus();
       else if (input.value.trim()) addFunction('').el.querySelector('.fn-input').focus();
     });
-    row.querySelector('.fn-swatch').addEventListener('click', () => {
+    row.querySelector('.fn-swatch').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSwatchPop(fn, e.currentTarget);
+    });
+    row.querySelector('.fn-eye').addEventListener('click', () => {
       fn.visible = !fn.visible;
-      row.classList.toggle('hidden', !fn.visible);
+      syncEye(fn);
       scheduleRender(); save();
     });
+    input.addEventListener('blur', () => showFnMsg(fn, true));
     row.querySelector('.fn-del').addEventListener('click', () => removeFunction(fn));
     row.querySelector('.fn-points').addEventListener('click', (e) => {
       const li = e.target.closest('.pt[data-key]');
       if (li) selectPoint(li.dataset.key);
     });
 
-    row.classList.toggle('hidden', !fn.visible);
     fn.el = row;
+    syncEye(fn);
     fnListEl.appendChild(row);
     fitInput(input);
     if (fitObserver) fitObserver.observe(input);
@@ -1126,10 +1181,107 @@
     fn.params = r.params || [];
     fn.error = r.error || null;
     fn.note = r.variable && r.variable !== 'x' ? `המשתנה ${glyph(r.variable)} מפורש כ-x` : null;
-    const msg = fn.el.querySelector('.fn-msg');
-    msg.textContent = fn.error || fn.note || '';
-    msg.className = 'fn-msg' + (fn.error ? ' show error' : fn.note ? ' show note' : '');
+    showFnMsg(fn);
   }
+
+  const WARN_ICON = '<svg class="warn-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.1" fill="currentColor"/></svg>';
+
+  /** Shows the row's error/note. While the student is still typing (field focused), an error
+      waits for a short pause so a half-typed "sin(" doesn't flash red on every keystroke. */
+  function showFnMsg(fn, now = false) {
+    const row = fn.el;
+    const msg = row.querySelector('.fn-msg');
+    clearTimeout(fn.msgTimer);
+    const typing = document.activeElement === row.querySelector('.fn-input');
+    if (fn.error && typing && !now) {
+      fn.msgTimer = setTimeout(() => showFnMsg(fn, true), 900);
+      if (!row.classList.contains('invalid')) return;   // keep an already-shown error up to date below
+    }
+    row.classList.toggle('invalid', !!fn.error);
+    if (fn.error) {
+      msg.innerHTML = WARN_ICON + '<span></span>';
+      msg.lastChild.textContent = fn.error;
+      msg.className = 'fn-msg show error';
+    } else {
+      msg.textContent = fn.note || '';
+      msg.className = 'fn-msg' + (fn.note ? ' show note' : '');
+    }
+    row.querySelector('.fn-input').setAttribute('aria-invalid', fn.error ? 'true' : 'false');
+  }
+
+  function syncEye(fn) {
+    const row = fn.el;
+    row.classList.toggle('hidden', !fn.visible);
+    const eye = row.querySelector('.fn-eye');
+    const label = fn.visible ? 'הסתרת הפונקציה' : 'הצגת הפונקציה';
+    eye.title = label;
+    eye.setAttribute('aria-label', label);
+    eye.setAttribute('aria-pressed', fn.visible ? 'false' : 'true');
+  }
+
+  /* colour palette popover (one shared element) */
+  const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const COLOR_NAMES = ['אדום', 'כחול', 'ירוק', 'סגול', 'כתום', 'טורקיז', 'ורוד', 'אפור כהה'];
+  const swatchPop = document.createElement('div');
+  swatchPop.className = 'swatch-pop';
+  swatchPop.setAttribute('role', 'radiogroup');
+  swatchPop.setAttribute('aria-label', 'צבע הפונקציה');
+  swatchPop.hidden = true;
+  swatchPop.innerHTML = COLORS.map((c, i) =>
+    `<button type="button" role="radio" data-color="${c}" style="--sc:${c}" title="${COLOR_NAMES[i] || c}" aria-label="${COLOR_NAMES[i] || c}">${CHECK_ICON}</button>`).join('');
+  document.body.appendChild(swatchPop);
+  let popFn = null, popAnchor = null;
+
+  function openSwatchPop(fn, anchor) {
+    if (popFn === fn && !swatchPop.hidden) { closeSwatchPop(true); return; }
+    closeSwatchPop(false);
+    popFn = fn; popAnchor = anchor;
+    swatchPop.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', b.dataset.color === fn.color ? 'true' : 'false'));
+    swatchPop.hidden = false;
+    anchor.setAttribute('aria-expanded', 'true');
+    // place under the circle, aligned to its right edge (RTL), kept on screen
+    const r = anchor.getBoundingClientRect();
+    const w = swatchPop.offsetWidth, h = swatchPop.offsetHeight;
+    let left = r.right - w + 4;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    swatchPop.style.left = left + 'px';
+    swatchPop.style.top = top + 'px';
+    (swatchPop.querySelector('[aria-checked="true"]') || swatchPop.querySelector('button')).focus();
+  }
+  function closeSwatchPop(refocus) {
+    if (swatchPop.hidden) return;
+    swatchPop.hidden = true;
+    if (popAnchor) {
+      popAnchor.setAttribute('aria-expanded', 'false');
+      if (refocus) popAnchor.focus();
+    }
+    popFn = null; popAnchor = null;
+  }
+  function setFnColor(fn, color) {
+    fn.color = color;
+    fn.el.style.setProperty('--c', color);
+    scheduleRender(); save();
+  }
+  swatchPop.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-color]');
+    if (!b || !popFn) return;
+    setFnColor(popFn, b.dataset.color);
+    closeSwatchPop(true);
+  });
+  swatchPop.addEventListener('keydown', (e) => {
+    const btns = [...swatchPop.querySelectorAll('button')];
+    const i = btns.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); closeSwatchPop(true); return; }
+    const step = { ArrowLeft: 1, ArrowRight: -1, ArrowDown: 4, ArrowUp: -4 }[e.key];   // RTL-friendly
+    if (step && i >= 0) { e.preventDefault(); btns[(i + step + btns.length) % btns.length].focus(); }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!swatchPop.hidden && !swatchPop.contains(e.target) && e.target !== popAnchor && !popAnchor.contains(e.target)) closeSwatchPop(false);
+  }, true);
+  window.addEventListener('resize', () => closeSwatchPop(false));
+  document.addEventListener('scroll', () => closeSwatchPop(false), true);
 
   function setExprOnRow(fn, expr) {
     fn.expr = expr;
@@ -1308,7 +1460,7 @@
     const ul = fn.el.querySelector('.fn-points');
     if (!fn.code) { ul.classList.remove('show'); ul.innerHTML = ''; return; }
     if (!fn.visible) {
-      ul.innerHTML = '<li class="pt-note">הפונקציה מוסתרת – לחצו על העיגול הצבעוני כדי להציג אותה.</li>';
+      ul.innerHTML = '<li class="pt-note">הפונקציה מוסתרת – לחצו על סמל העין כדי להציג אותה.</li>';
       ul.classList.add('show'); return;
     }
     const A = fn.analysis;
