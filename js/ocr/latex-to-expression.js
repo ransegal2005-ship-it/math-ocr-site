@@ -21,6 +21,9 @@ export function cleanModelLatex(raw) {
   let s = String(raw == null ? '' : raw).trim();
   s = s.replace(/^\$+|\$+$/g, '').replace(/^\\\[|\\\]$/g, '').replace(/^\\\(|\\\)$/g, '').trim();
 
+  // a fraction written as a small table ("\begin{tabular}{c} a x + b \\ \hline x ^ 2 - 1 \end{tabular}") -> \frac
+  s = stackToFrac(s);
+
   // several lines: keep the first one that has an x (or the first one)
   if (/\\\\/.test(s) && !/\\begin\{/.test(s)) {
     const lines = s.split(/\\\\/).map(t => t.trim()).filter(Boolean);
@@ -42,6 +45,34 @@ export function cleanModelLatex(raw) {
   // trailing punctuation / spacing commands: "x+1." , "x+1,\quad"
   s = s.replace(/(?:\\[,;:!]|\\q?quad|[.,;:])+$/g, '');
   return s.trim();
+}
+
+/**
+ * The model sometimes writes a fraction as a one-column table: top row, a line (\hline), bottom row.
+ * On squared paper it may also wrap stray grid marks ("{ | }") in cells. Each \begin{…}…\end{…} is
+ * turned into: 2 rows -> \frac{top}{bottom}, 1 row -> that row. Anything else is left as it is
+ * (and then reported as "several rows", which makes recognize() try another cleaning).
+ *   "\begin{tabular}{c}{ax+b}\\ \hline {x^2-3x-4}\\ \end{tabular}" -> "\frac{ax+b}{x^2-3x-4}"
+ */
+export function stackToFrac(latex) {
+  const ENV = /\\begin\s*\{\s*(tabular|array|matrix|[pbvBV]?matrix|aligned|gathered|split|cases)\s*\}((?:\s*\{[lcr|\s]*\})?)([\s\S]*?)\\end\s*\{\s*\1\s*\}/;
+  let s = latex, guard = 0, m;
+  while ((m = ENV.exec(s)) && guard++ < 5) {
+    const rows = m[3]
+      .replace(/\\hline|\\cline\s*\{[^{}]*\}/g, ' ')
+      .split(/\\\\/)
+      .map(row => row.split('&')
+        .map(cell => cell.trim())
+        .filter(cell => /[0-9A-Za-z]/.test(cell.replace(/\\(?:mathrm|text|q?quad)\b/g, '')))   // drop empty / "{ | }" cells
+        .join(' '))
+      .filter(Boolean);
+    let rep;
+    if (rows.length === 2) rep = `\\frac{${rows[0]}}{${rows[1]}}`;
+    else if (rows.length === 1) rep = rows[0];
+    else break;
+    s = s.slice(0, m.index) + rep + s.slice(m.index + m[0].length);
+  }
+  return s;
 }
 
 /* ---------- LaTeX (from the local model) -> plain expression the normalizer understands ---------- */

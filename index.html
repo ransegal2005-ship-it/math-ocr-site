@@ -2038,10 +2038,15 @@
       setOcrUI('loading', 'מזהה משוואה...', payload.preview, `${what} · ${payload.size} · על המכשיר`);
       let result;
       try {
-        result = await ocr.recognize(payload.canvas);
+        // the app's own parser must accept the result; if not, the module retries with another cleaning
+        result = await ocr.recognize(payload.canvas, {
+          validate: (plain) => { try { return !!NZ.normalize(plain); } catch { return false; } },
+        });
       } catch (err) {
         if (stale()) return;
-        throw errorWith(err.message || 'הזיהוי נכשל', err.details || '');
+        const e = errorWith(err.message || 'הזיהוי נכשל', err.details || '');
+        e.preview = err.preview;                              // show what the model actually saw
+        throw e;
       }
       if (stale()) return;
 
@@ -2072,7 +2077,7 @@
     } catch (err) {
       if (stale()) return;
       // keep the exact reason on screen (until the next attempt) so it can be read / reported
-      setOcrUI('error', err.message || 'הזיהוי נכשל', payload && payload.preview, err.details || '');
+      setOcrUI('error', err.message || 'הזיהוי נכשל', err.preview || (payload && payload.preview), err.details || '');
       toast(err.message || 'הזיהוי נכשל', true);
     } finally {
       if (im) im.done();

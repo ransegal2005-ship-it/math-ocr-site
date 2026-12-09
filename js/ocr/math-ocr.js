@@ -145,17 +145,11 @@ export function load(onProgress) {
  * @param {HTMLCanvasElement|ImageBitmap|HTMLImageElement} source  the cropped picture of the equation
  * @param {{ onProgress?: Function }} [opts]  progress of the first-time download
  */
-export async function recognize(source, opts = {}) {
-  // on this thread (needs a <canvas>): shadows, grey paper, notebook lines and specks are removed
-  const cleaned = cleanPhoto(source);
-  if (!cleaned.inkFound) throw userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.');
-  const cv = cleaned.canvas;
+// one pass of the model over one cleaned picture
+async function runModel(cv) {
   const { data } = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
-  const preview = cv.toDataURL('image/png');
-  await load(opts.onProgress);
-
   const id = nextId++;
-  const result = await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`));
@@ -163,8 +157,14 @@ export async function recognize(source, opts = {}) {
     pending.set(id, { resolve, reject, timer });
     getWorker().postMessage({ type: 'recognize', id, rgba: data, width: cv.width, height: cv.height }, [data.buffer]);
   });
+}
 
-  const latex = String(result.latex || '').trim();
+// signs that the model read the picture as a table / several rows (usually notebook lines left in it)
+const TABLE_LIKE = /\\begin|\\hline|\\end\{|&|\\\\/;
+
+// LaTeX from the model -> {latex, cleaned, plain}, or a user-facing error
+function checkLatex(rawLatex, validate) {
+  const latex = String(rawLatex || '').trim();
   if (!latex) throw userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.');
   // a blurry or empty picture makes the model repeat one token until the length limit
   if (/(\S)(?:\s*\1){19,}/.test(latex)) {
@@ -177,7 +177,53 @@ export async function recognize(source, opts = {}) {
     throw userError(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${latex.slice(0, 200)}`);
   }
   if (!conv.plain) throw userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.', `LaTeX: ${latex.slice(0, 200)}`);
-  return { latex, cleaned: conv.cleaned, plain: conv.plain, ms: result.ms, preview, photo: cleaned.photo };
+  if (validate && !validate(conv.plain)) {
+    throw userError('הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט. נסו לחתוך רק את הנוסחה ולזהות שוב.', `LaTeX: ${latex.slice(0, 200)}`);
+  }
+  return { latex, cleaned: conv.cleaned, plain: conv.plain };
+}
+
+/**
+ * Picture -> plottable expression.
+ * Tries up to three cleanings of the picture, in order, and returns the first one the model reads as a
+ * valid function: 'auto' (normal), 'strict' (only the darkest ink: for squared/lined paper),
+ * 'gentle' (gray levels, no black-and-white: for faint pencil).
+ * @param {HTMLCanvasElement|ImageBitmap|HTMLImageElement} source
+ * @param {{ onProgress?: Function, validate?: (plain: string) => boolean }} [opts]
+ *        validate: extra check of the plain expression (e.g. that the app's own parser accepts it)
+ * @returns {Promise<{latex, cleaned, plain, ms, preview, photo, variant, attempts}>}
+ *          on failure the thrown error carries .preview (the last cleaned picture)
+ */
+export async function recognize(source, opts = {}) {
+  // on this thread (needs a <canvas>): shadows, grey paper, notebook lines and specks are removed
+  const first = cleanPhoto(source, { variant: 'auto' });
+  if (!first.inkFound) throw userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.');
+  await load(opts.onProgress);
+
+  const variants = ['auto', 'strict', 'gentle'];
+  let lastError = null, preview = null, totalMs = 0, fallback = null;
+  for (let k = 0; k < variants.length; k++) {
+    const cleaned = k === 0 ? first : cleanPhoto(source, { variant: variants[k] });
+    if (!cleaned.inkFound) continue;
+    preview = cleaned.canvas.toDataURL('image/png');
+    try {
+      const result = await runModel(cleaned.canvas);
+      totalMs += result.ms || 0;
+      const latex = String(result.latex || '');
+      const ok = checkLatex(latex, opts.validate);
+      const found = { ...ok, preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
+      // read as a table (a fraction drawn as rows, or notebook lines): usable, but another cleaning
+      // often gives a plain reading – keep this one in reserve and try the next cleaning
+      if (TABLE_LIKE.test(latex) && k < variants.length - 1) { fallback = fallback || found; continue; }
+      return { ...found, ms: totalMs };
+    } catch (e) {
+      if (!e.userFacing || /זמן/.test(e.message)) { e.preview = preview; throw e; }   // engine failure / timeout: no retry
+      lastError = e;
+    }
+  }
+  if (fallback) return { ...fallback, ms: totalMs };
+  if (lastError) lastError.preview = preview;
+  throw lastError || userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.');
 }
 
 export const MathOCR = {
