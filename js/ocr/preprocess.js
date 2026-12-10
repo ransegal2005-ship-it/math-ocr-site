@@ -915,7 +915,12 @@ function fixExponentEights(canvas, tokens) {
   if (real.length < 3) return 0;
   const med = (a) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
   const H = med(real.map(c => c.h)), bottom = med(real.map(c => c.y1));
-  const raised = real.filter(c => c.y1 < bottom - H * 0.45 && c.h < H * 0.8).sort((a, b) => a.x0 - b.x0);
+  // raised pieces: an exponent is a real glyph (not a speck of grid left behind: those are thin and
+  // short) and sits beside the writing, not out in the margin
+  const line = real.filter(c => c.y1 >= bottom - H * 0.45);
+  const lx0 = Math.min(...line.map(c => c.x0)), lx1 = Math.max(...line.map(c => c.x1));
+  const raised = real.filter(c => c.y1 < bottom - H * 0.45 && c.h < H * 0.8 &&
+    c.h >= H * 0.25 && c.w >= H * 0.15 && c.x1 >= lx0 && c.x0 <= lx1 + H).sort((a, b) => a.x0 - b.x0);
   if (raised.length !== exps.length) return 0;
   let changed = 0;
   exps.forEach((ti, k) => { if (tokens[ti] === '8' && holesIn(raised[k], w) < 2) { tokens[ti] = '2'; changed++; } });
