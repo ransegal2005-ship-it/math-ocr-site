@@ -21,12 +21,12 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
 // and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261209c';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261209c';
-import { latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261209c';
-import { fractionParts, replaceMainFrac } from './fraction-split.js?v=20261209c';
+import { OCR_CONFIG as C } from './config.js?v=20261210a';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210a';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210a';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210a';
 
-export const VERSION = '20261209c';
+export const VERSION = '20261210a';
 
 let worker = null;
 let state = 'idle';
@@ -70,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261209c', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261210a', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -192,29 +192,56 @@ function checkLatex(rawLatex, validate) {
 
 // model output for a part of a picture (a numerator or a denominator) -> LaTeX, or null if unusable
 function partLatex(raw) {
-  const t = String(raw || '').trim().replace(/(?:\s*(?:\\[,;:!]|\\q?quad|[.,;:]))+$/, '').trim();
+  const t = String(raw || '').trim()
+    .replace(/(?:\s*(?:\\[,;:!]|\\q?quad|[.,;:]))+$/, '')         // trailing dots and spaces
+    .replace(/^(?:\s*(?:\\cdot(?![A-Za-z])|[.,;:]))+/, '')          // a speck read as a dot before it
+    .trim();
   if (!t || /=/.test(t) || TABLE_LIKE.test(t) || /(\S)(?:\s*\1){19,}/.test(t)) return null;
+  if (!balanced(t)) return null;                                     // "( x ^ { 2 } + …": a c read as "("
   return t;
 }
 
+// ( ) and { } match (\{ \} and \left. \right. aside)
+function balanced(t) {
+  const s = t.replace(/\\[{}]/g, '').replace(/\\(?:left|right)\s*\./g, '');
+  let p = 0, b = 0;
+  for (const ch of s) {
+    if (ch === '(') p++; else if (ch === ')' && --p < 0) return false;
+    if (ch === '{') b++; else if (ch === '}' && --b < 0) return false;
+  }
+  return p === 0 && b === 0;
+}
+
 /**
- * In a big fraction (ax²+bx+c over ax²+dx+e) the model tends to copy the numerator into the denominator.
- * Reading each of them as a separate picture avoids it. Returns { ok, ms } or null (keep the first reading).
+ * In a big fraction (ax²+bx+c over ax²+dx+e) the model tends to copy the numerator into the denominator,
+ * and in a small photo it may break the whole formula ("f^{\\frac{\\alpha}{2}} = \\frac{1}{3} a + b").
+ * Reading the numerator and the denominator as separate pictures avoids both. Returns { ok, ms } or null
+ * (keep the first reading).
+ *  - a part the model reads badly (unbalanced, a table) falls back to that part of the first reading
+ *  - nothing written to the right of the bar: the fraction ends the formula, so whatever the first
+ *    reading put after it (or instead of it) is dropped
  */
 async function readFractionParts(canvas, latex, validate) {
-  const base = stackToFrac(latex);
-  if (!/\\d?frac/.test(base)) return null;
   const parts = fractionParts(canvas);
   if (!parts) return null;
+  const base = fixHeader(stackToFrac(latex));
+  const whole = mainFrac(base);
+  const eq = base.indexOf('=');
+  if (!whole && (parts.rightInk || eq < 0)) return null;
   try {
     const top = await runModel(parts.top);
     const bottom = await runModel(parts.bottom);
     let t = partLatex(top.latex), b = partLatex(bottom.latex);
-    if (!t || !b) return null;
     // b/d and e/c by their shape in the picture (the model mixes them up in handwriting)
-    t = fixLetters(parts.top, t).latex;
-    b = fixLetters(parts.bottom, b).latex;
-    const joined = replaceMainFrac(base, t, b);
+    if (t) t = fixLetters(parts.top, t).latex;
+    if (b) b = fixLetters(parts.bottom, b).latex;
+    t = t || (whole && partLatex(whole.top));
+    b = b || (whole && partLatex(whole.bottom));
+    if (!t || !b) return null;
+    const frac = `\\frac { ${t} } { ${b} }`;
+    let joined;
+    if (!parts.rightInk) joined = (whole ? base.slice(0, whole.start) : base.slice(0, eq + 1)) + frac;
+    else joined = replaceMainFrac(base, t, b);
     if (!joined) return null;
     return { ok: checkLatex(joined, validate), ms: (top.ms || 0) + (bottom.ms || 0) };
   } catch (e) {
@@ -252,11 +279,17 @@ export async function recognize(source, opts = {}) {
       let latex = String(result.latex || '');
       // one line (no fraction, no rows): b/d and e/c by their shape in the picture
       if (!/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
-      const ok = checkLatex(latex, opts.validate);
-      const found = { ...ok, preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
+      let ok = null, bad = null;
+      try { ok = checkLatex(latex, opts.validate); } catch (e) {
+        if (!e.userFacing) throw e;
+        bad = e;                    // the whole reading is unusable, but its fraction may still be read in parts
+      }
+      const info = { preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
       // a big fraction: read the numerator and the denominator again, each on its own
-      const split = await readFractionParts(cleaned.canvas, latex, opts.validate);
-      if (split) { totalMs += split.ms; return { ...found, ...split.ok, ms: totalMs, split: true }; }
+      const split = latex.trim() ? await readFractionParts(cleaned.canvas, latex, opts.validate) : null;
+      if (split) { totalMs += split.ms; return { ...info, ...split.ok, ms: totalMs, split: true }; }
+      if (bad) throw bad;
+      const found = { ...ok, ...info };
       // read as a table (a fraction drawn as rows, or notebook lines): usable, but another cleaning
       // often gives a plain reading – keep this one in reserve and try the next cleaning
       if (TABLE_LIKE.test(latex) && k < variants.length - 1) { fallback = fallback || found; continue; }

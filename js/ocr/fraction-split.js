@@ -7,6 +7,8 @@
 // denominator as two separate small pictures removes that bias.
 //
 //   fractionParts(canvas)                 -> { top, bottom } (two canvases) or null when there is no big fraction bar
+//   fractionParts(canvas).rightInk        -> true when there is writing to the right of the bar
+//   mainFrac(latex)                       -> { start, end, top, bottom } of the biggest \frac, or null
 //   replaceMainFrac(latex, topTex, botTex) -> the latex with the arguments of its biggest \frac replaced
 
 const INK = 160;          // a pixel darker than this (0..255) is ink, in the cleaned picture
@@ -106,7 +108,10 @@ export function fractionParts(canvas) {
   const x0 = Math.max(0, bar.x0 - pad), x1 = Math.min(w - 1, bar.x1 + pad);
   const top = cropPart(canvas, mask, w, h, x0, 0, x1, Math.max(0, bar.y0 - 2));
   const bottom = cropPart(canvas, mask, w, h, x0, Math.min(h - 1, bar.y1 + 2), x1, h - 1);
-  return top && bottom ? { top, bottom, bar } : null;
+  // writing to the right of the bar ("…/(x-1) + 3", an exponent): the fraction is not the end of the formula
+  const right = x1 + 1 < w ? inkBox(mask, w, h, x1 + 1, 0, w - 1, h - 1) : null;
+  const rightInk = !!right && right.n >= 30;
+  return top && bottom ? { top, bottom, bar, rightInk } : null;
 }
 
 // "{...}" starting at i (spaces before it are skipped) -> [inside, index after it]
@@ -122,8 +127,8 @@ function braceGroup(s, i) {
   return null;
 }
 
-/** Replace the arguments of the biggest \frac (or \dfrac) in the model's LaTeX. Null when there is none. */
-export function replaceMainFrac(latex, topTex, bottomTex) {
+/** The biggest \frac (or \dfrac) in the model's LaTeX: { start, end, top, bottom }, or null. */
+export function mainFrac(latex) {
   const re = /\\d?frac/g;
   let m, best = null;
   while ((m = re.exec(latex))) {
@@ -131,8 +136,14 @@ export function replaceMainFrac(latex, topTex, bottomTex) {
     const b = a && braceGroup(latex, a[1]);
     if (!b) continue;
     const size = a[0].length + b[0].length;
-    if (!best || size > best.size) best = { start: m.index, end: b[1], size };
+    if (!best || size > best.size) best = { start: m.index, end: b[1], size, top: a[0].trim(), bottom: b[0].trim() };
   }
+  return best;
+}
+
+/** Replace the arguments of the biggest \frac (or \dfrac) in the model's LaTeX. Null when there is none. */
+export function replaceMainFrac(latex, topTex, bottomTex) {
+  const best = mainFrac(latex);
   if (!best) return null;
   return `${latex.slice(0, best.start)}\\frac { ${topTex} } { ${bottomTex} }${latex.slice(best.end)}`;
 }

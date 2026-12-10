@@ -37,6 +37,7 @@ export function cleanModelLatex(raw) {
 
   s = s.replace(/\\operatorname\*/g, '\\operatorname');
 
+  s = fixHeader(s);
   s = fixLookalikes(s);
 
   // frequent misreads in a function of x
@@ -47,6 +48,34 @@ export function cleanModelLatex(raw) {
   // trailing punctuation / spacing commands: "x+1." , "x+1,\quad"
   s = s.replace(/(?:\\[,;:!]|\\q?quad|[.,;:])+$/g, '');
   return s.trim();
+}
+
+/**
+ * The name of the function on the left of "=" is small and often read as junk: "f^{\\frac{\\otimes}{2}}",
+ * "f_{\\Delta}", "f(\\times)". It does not change the graph, so a left side that starts with f, g, h or y
+ * (and is short) becomes plain "f(x)" / "y". Works on the model's spaced LaTeX and on joined LaTeX.
+ *   "f ^ { \\frac { \\alpha } { 2 } } = \\frac { 1 } { 3 }" -> "f(x)= \\frac { 1 } { 3 }"
+ */
+export function fixHeader(latex) {
+  const s = String(latex);
+  // the first "=" outside braces
+  let depth = 0, eq = -1;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}') depth--;
+    else if (s[i] === '=' && depth === 0) { eq = i; break; }
+  }
+  if (eq < 0) return s;
+  const lhs = s.slice(0, eq).trim();
+  const m = /^(?:\\mathrm\s*\{\s*)?([fghyFY])(?![A-Za-z])/.exec(lhs);
+  if (!m || lhs.length > 60) return s;
+  const name = m[1].toLowerCase();
+  const head = name === 'y' ? 'y' : `${name}(x)`;
+  // already plain ("f(x)", "f ( x )", "y"): leave it
+  if (lhs.replace(/\s+/g, '') === head) return s;
+  // "f(t)" / "g(a)": a real other variable name, keep it
+  if (/^[fgh]\(\s*[a-wyzA-WYZ]\s*\)$/.test(lhs.replace(/\s+/g, ''))) return s;
+  return `${head}=${s.slice(eq + 1)}`;
 }
 
 /**
@@ -86,6 +115,10 @@ export function stackToFrac(latex) {
  *                    z next to digits or x, or as an exponent -> 2     ("zx" -> "2x", "x^{z}" -> "x^{2}")
  *                    s next to digits, or as an exponent -> 5          ("3s2" -> "352", "x^{s}" -> "x^{5}")
  *                    b between digits -> 6                             ("1b" stays, "1b2" -> "162")
+ *                    × where no sign can stand -> x                   ("a\times+b" -> "ax+b")
+ *                    x read small and low as a subscript -> x         ("a_{X}+b" -> "ax+b")
+ *                    a lone t (or X) in a function of x -> x          ("at+b" -> "ax+b"; "f(t)=t+1" stays)
+ *   parameter order: a, b, c, d, e in reading order decide a b/d or c/e  (fixParameterOrder below)
  * b/d and c/e as parameters cannot be decided from the text alone: the picture decides them
  * (letter-check in preprocess.js), and the person confirms them on the screen before plotting.
  */
@@ -107,10 +140,28 @@ export function fixLookalikes(latex) {
   // "b(x) =" (or any other single letter) at the start: the name of the function is f
   s = s.replace(/^((?:\\mathrm\{)?)\s*(?![fghy])[A-Za-z]\s*\(\s*x\s*\)\s*=/, '$1f(x)=');
 
-  // × written for x
+  // x written small and low, read as a subscript ("a_{X}+b" would lose its x: subscripts are dropped)
+  s = s.replace(/_\{?\s*(?:x|X|\\times|\\chi)\s*\}?/g, 'x');
+  // a capital X in a function of x is that x (not inside a \command)
+  s = s.replace(/(?<![\\A-Za-z])X(?![A-Za-z])/g, 'x');
+  // a dot where nothing is multiplied yet (start, after "=", "{" or "("): a speck, not a sign ("\cdot ax+b")
+  s = s.replace(/^\s*(?:\\cdot(?![A-Za-z])|\.)\s*/, '').replace(/([=({])\s*\\cdot(?![A-Za-z])\s*/g, '$1');
+
+  // × (or ·) written for x
+  // - before ^, or with no x anywhere in the formula
+  // - (× only) where a multiplication sign cannot stand: right after "(", "=", "+", "-" or "{", or right before
+  //   "+", "-", "=", ")", "}" or the end ("ax+b" read as "a\times+b" would lose its x: a*+b -> a+b)
+  s = s.replace(/\\(?:times|cdot)(?=\s*\^)/g, 'x');
+  s = s.replace(/([(=+\-{])\s*\\times(?![A-Za-z])/g, '$1x');
+  s = s.replace(/\\times(?![A-Za-z])\s*(?=[+\-=)}\]]|$)/g, 'x');
   const hasX = /x/.test(s.replace(/\\[A-Za-z]+/g, ' '));
-  s = s.replace(/\\times(?=\s*\^)/g, 'x');
   if (!hasX) s = s.replace(/\\times/g, 'x');
+
+  // a handwritten x read as t: in a function of x ("f(x) =", or x elsewhere) a lone t is that x
+  if (/x/.test(s.replace(/\\[A-Za-z]+/g, ' ')) && !/^(?:\\mathrm\{)?\s*[A-Za-z]\s*\(\s*t\s*\)/.test(s)) {
+    // (a run of letters is a product of one-letter names, "at" = a·t, unless it is a function word)
+    s = s.replace(/(?<![\\A-Za-z])[A-Za-z]+/g, run => (/sin|cos|tan|cot|log|ln|exp|sqrt|abs|text|left|right/.test(run) ? run : run.replace(/t/g, 'x')));
+  }
 
   // l and | standing alone (not a word, not |x| absolute value pairs) -> 1
   s = s.replace(new RegExp(`${NOT_WORD}l(?![A-Za-z])`, 'g'), '1');
@@ -123,6 +174,57 @@ export function fixLookalikes(latex) {
   }
   s = s.replace(new RegExp(`(?<=\\d)s(?![A-Za-z])|${NOT_WORD}s(?=\\d)`, 'g'), '5');
   s = s.replace(/(?<=\d)b(?=\d)/g, '6');
+  return fixParameterOrder(s);
+}
+
+/**
+ * Parameters are named in alphabetical order, each once: a, b, c, d, e. When the reading has one of
+ * them twice and its look-alike is missing, and swapping that one letter makes the whole row of
+ * parameters run a, b, c, d, e in reading order, it is the look-alike:
+ *   \frac{ax+b}{cx^{2}+bx+e}   (a b c b e)  -> \frac{ax+b}{cx^{2}+dx+e}   (a b c d e)
+ *   ax^{2}+bx+c+dx^{3}... unchanged when the order does not say anything (a numerator and a
+ *   denominator with the same letters, e^{x}, a single repeated letter with no free look-alike).
+ */
+export function fixParameterOrder(latex) {
+  const s = String(latex);
+  const SWAP = { b: 'd', d: 'b', c: 'e', e: 'c' };
+  const plain = s.replace(/\\[A-Za-z]+/g, m => ' '.repeat(m.length));   // \frac, \cdot … out of the way
+  const params = [];
+  const re = /[a-z]+/g;
+  let m;
+  while ((m = re.exec(plain))) {
+    // a run of letters is a product of one-letter names (ax, bx), unless it holds a function word
+    if (/sin|cos|tan|cot|log|ln|exp|sqrt|abs/.test(m[0])) continue;
+    for (let k = 0; k < m[0].length; k++) {
+      const ch = m[0][k], at = m.index + k;
+      if (ch < 'a' || ch > 'e') continue;
+      if (ch === 'e' && /^\s*\^/.test(s.slice(at + 1))) continue;       // e^{…} is Euler's number
+      params.push({ ch, at });
+    }
+  }
+  if (params.length < 3) return s;
+  const letters = params.map(p => p.ch);
+  const increasing = (arr) => arr.every((c, i) => i === 0 || c > arr[i - 1]);
+  if (increasing(letters)) return s;
+  let fix = null;
+  for (let i = 0; i < letters.length; i++) {
+    const to = SWAP[letters[i]];
+    if (!to || letters.filter(c => c === letters[i]).length < 2 || letters.includes(to)) continue;
+    const trial = letters.slice(); trial[i] = to;
+    if (increasing(trial)) { if (fix) return s; fix = { at: params[i].at, to }; }   // two ways: unsure, leave it
+  }
+  if (fix) return s.slice(0, fix.at) + fix.to + s.slice(fix.at + 1);
+  // both look-alikes there once each, in the wrong order (a d c b e): exchange them
+  for (const [p, q] of [['b', 'd'], ['c', 'e']]) {
+    const ip = letters.indexOf(p), iq = letters.indexOf(q);
+    if (ip < 0 || iq < 0 || letters.lastIndexOf(p) !== ip || letters.lastIndexOf(q) !== iq) continue;
+    const trial = letters.slice(); trial[ip] = q; trial[iq] = p;
+    if (!increasing(trial)) continue;
+    const a = params[ip].at, b = params[iq].at;
+    let out = s.split('');
+    out[a] = q; out[b] = p;
+    return out.join('');
+  }
   return s;
 }
 
