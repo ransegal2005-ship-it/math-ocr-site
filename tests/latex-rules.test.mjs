@@ -13,7 +13,15 @@ const CASES = [
   ['f ^ { \\frac { \\otimes } { 2 } } = \\frac { a x + b } { c x ^ { 2 } + d x + e }', 'f(x)=((ax+b)/(cx^(2)+dx+e))'],
   ['f _ { \\Delta } = \\frac { \\cdot a x + b } { c x ^ { 2 } + d x + e }', 'f(x)=((ax+b)/(cx^(2)+dx+e))'],
   ['y = a x ^ { 3 } + b x ^ { 2 } + c x + c', 'y=ax^(3)+bx^(2)+cx+e'],                             // e read as c
+  // a round x ")(" and × next to numbers / powers
+  ['y = 2 ) ( ^ { 2 } + 1', 'y=2x^(2)+1'],
+  ['y = 3 ) ( + 2', 'y=3x+2'],
+  ['y = 2 \\times ^ { 2 } - 3 \\times + 1', 'y=2x^(2)-3x+1'],
+  ['y = c ^ { - x }', 'y=e^(-x)'],
+  ['y = c ^ { k x }', 'y=e^(kx)'],
   // must stay as they are
+  ['y = ( x + 1 ) ( x - 2 )', 'y=(x+1)(x-2)'],
+  ['y = c ^ { 2 } + x', 'y=c^(2)+x'],
   ['\\frac { a x ^ { 2 } + b x + c } { a x ^ { 2 } + b x + c }', '((ax^(2)+bx+c)/(ax^(2)+bx+c))'],
   ['y = e ^ { x } + a x + b', 'y=e^(x)+ax+b'],
   ['y = 2 \\times 3 x', 'y=2*3x'],
