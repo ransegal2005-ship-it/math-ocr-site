@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- app icon: the site's brand mark (axes + curve) on the dark tile -->
+  <rect width="512" height="512" rx="112" fill="#1c2230"/>
+  <path d="M96 256h320M256 96v320" stroke="#5d6576" stroke-width="22" stroke-linecap="round"/>
+  <path d="M104 392c48-144 80-192 136-112s88 32 136-112" stroke="#7ea2ff" stroke-width="40" stroke-linecap="round" fill="none"/>
+</svg>
