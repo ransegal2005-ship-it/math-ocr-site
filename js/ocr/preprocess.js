@@ -2,7 +2,7 @@
 // ניקוי צילום טלפון לפני הזיהוי: הסרת צללים, נייר אפור ללבן, הסרת משבצות וקווי מחברת, דיו חד, חיתוך.
 // Phone photo -> clean dark ink on white, cropped around the formula. Canvas + typed arrays only.
 //
-//   1. scale down (longest side ≤ 1200px), gray
+//   1. scale to a longest side of 900–1200px (small crops are enlarged, big photos shrunk), gray
 //   2. blackboard / dark screenshot -> invert, so ink is always dark
 //   3. shadow removal: estimate the paper's brightness everywhere (coarse "max + blur") and divide by it
 //   4. ink mask: Otsu threshold on the flattened picture
@@ -22,6 +22,7 @@
 //   'gentle'  only steps 1–3: flattened gray picture, no threshold, no crop
 
 const MAX_SIDE = 1200;
+const MIN_SIDE = 900;            // smaller pictures are enlarged to this (at most ×4)
 const MARGIN = 0.08;            // white margin around the ink, as a part of the ink's height
 const LINE_SPAN = 0.6;          // a notebook line covers at least this part of the picture's width / height
 
@@ -367,7 +368,10 @@ function dropEdgeClutter(mask, w, h) {
   const { lab, sizes, heights } = pieces(mask, w, h);
   if (!sizes.length) return;
   const big = Math.max(40, Math.max(...sizes) / 8);
-  const letterH = Math.max(12, median(heights.filter((_, k) => sizes[k] >= big)) || 0);
+  // height of a letter: the pieces bigger than specks and not taller than half the picture
+  // (a tall strip of cloth or the edge of the paper is not a letter)
+  const speck = Math.max(20, strokeWidth(mask, w, h) ** 2 * 4);
+  const letterH = Math.max(12, median(heights.filter((ht, k) => sizes[k] >= speck && ht < h * 0.5)) || 0);
   for (const horizontal of [true, false]) {           // true: left / right strips (columns)
     const len = horizontal ? w : h, across = horizontal ? h : w;
     const ext = new Map();                                            // extent of each piece across the strip
@@ -496,7 +500,9 @@ export function cleanPhoto(source, opts = {}) {
   if (!W0 || !H0) throw new Error('התמונה ריקה');
 
   // 1. scale + gray
-  const s = Math.min(1, MAX_SIDE / Math.max(W0, H0));
+  // a small crop (a phone selection of a few hundred pixels) is enlarged first: at its own size the pen
+  // strokes are 1px and a thin x or the bar of an e is lost in the threshold
+  const s = Math.max(W0, H0) < MIN_SIDE ? Math.min(4, MIN_SIDE / Math.max(W0, H0)) : Math.min(1, MAX_SIDE / Math.max(W0, H0));
   const w = Math.max(1, Math.round(W0 * s)), h = Math.max(1, Math.round(H0 * s)), n = w * h;
   const base = makeCanvas(w, h);
   const bctx = base.getContext('2d', { willReadFrequently: true });
