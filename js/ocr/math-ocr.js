@@ -21,12 +21,12 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
 // and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261210d';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210d';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210d';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210d';
+import { OCR_CONFIG as C } from './config.js?v=20261210e';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210e';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210e';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210e';
 
-export const VERSION = '20261210d';
+export const VERSION = '20261210e';
 
 let worker = null;
 let state = 'idle';
@@ -70,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261210d', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261210e', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -195,6 +195,8 @@ function partLatex(raw) {
   const t = String(raw || '').trim()
     .replace(/(?:\s*(?:\\[,;:!]|\\q?quad|[.,;:]))+$/, '')         // trailing dots and spaces
     .replace(/^(?:\s*(?:\\cdot(?![A-Za-z])|[.,;:]))+/, '')          // a speck read as a dot before it
+    .trim()
+    .replace(/^(?:\{\s*\}\s*)?[\^_]\s*\{([\s\S]*)\}$/, '$1')            // "^{ax+b}": the whole part raised by mistake
     .trim();
   if (!t || /=/.test(t) || TABLE_LIKE.test(t) || /(\S)(?:\s*\1){19,}/.test(t)) return null;
   if (!balanced(t)) return null;                                     // "( x ^ { 2 } + …": a c read as "("

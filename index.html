@@ -796,7 +796,7 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js?v=20261210d"></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261210e"></script>
 <script>
 (() => {
   'use strict';
@@ -2579,7 +2579,7 @@
 
   // the module is a <script type="module">: it may arrive a moment after this script
   // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
-  const OCR_FILES_VERSION = '20261210d';
+  const OCR_FILES_VERSION = '20261210e';
 
   function getOcr() {
     const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {

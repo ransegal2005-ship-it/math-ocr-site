@@ -246,24 +246,27 @@ export function fixParameterOrder(latex) {
   const letters = params.map(p => p.ch);
   const increasing = (arr) => arr.every((c, i) => i === 0 || c > arr[i - 1]);
   if (increasing(letters)) return s;
-  let fix = null;
-  for (let i = 0; i < letters.length; i++) {
-    const to = SWAP[letters[i]];
-    if (!to || letters.filter(c => c === letters[i]).length < 2 || letters.includes(to)) continue;
-    const trial = letters.slice(); trial[i] = to;
-    if (increasing(trial)) { if (fix) return s; fix = { at: params[i].at, to }; }   // two ways: unsure, leave it
-  }
-  if (fix) return s.slice(0, fix.at) + fix.to + s.slice(fix.at + 1);
-  // both look-alikes there once each, in the wrong order (a d c b e): exchange them
-  for (const [p, q] of [['b', 'd'], ['c', 'e']]) {
-    const ip = letters.indexOf(p), iq = letters.indexOf(q);
-    if (ip < 0 || iq < 0 || letters.lastIndexOf(p) !== ip || letters.lastIndexOf(q) !== iq) continue;
-    const trial = letters.slice(); trial[ip] = q; trial[iq] = p;
-    if (!increasing(trial)) continue;
-    const a = params[ip].at, b = params[iq].at;
-    let out = s.split('');
-    out[a] = q; out[b] = p;
-    return out.join('');
+  // the fewest look-alike swaps (1 or 2) that make the row run a, b, c, d, e; used only when that
+  // fewest number of swaps can be made in exactly one way
+  const can = letters.map((c, i) => (SWAP[c] ? i : -1)).filter(i => i >= 0);
+  for (const swaps of [1, 2]) {
+    const found = [];
+    const tryIt = (list) => {
+      const trial = letters.slice();
+      for (const i of list) trial[i] = SWAP[trial[i]];
+      // a letter is changed only where it is doubtful: it appears twice, or it is exchanged with its look-alike
+      const doubtful = list.every(i => letters.filter(c => c === letters[i]).length > 1 ||
+        list.some(k => k !== i && letters[k] === SWAP[letters[i]]));
+      if (doubtful && increasing(trial)) found.push(list);
+    };
+    if (swaps === 1) for (const i of can) tryIt([i]);
+    else for (let x = 0; x < can.length; x++) for (let y = x + 1; y < can.length; y++) tryIt([can[x], can[y]]);
+    if (found.length > 1) return s;                                   // two ways: unsure, leave it
+    if (found.length === 1) {
+      const out = s.split('');
+      for (const i of found[0]) out[params[i].at] = SWAP[letters[i]];
+      return out.join('');
+    }
   }
   return s;
 }

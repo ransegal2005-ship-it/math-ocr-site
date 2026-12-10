@@ -19,6 +19,7 @@ const CASES = [
   ['y = 2 \\times ^ { 2 } - 3 \\times + 1', 'y=2x^(2)-3x+1'],
   ['y = c ^ { - x }', 'y=e^(-x)'],
   ['y = c ^ { k x }', 'y=e^(kx)'],
+  ['f ( x ) = \\frac { a x + b } { e x ^ { 2 } + b x + e }', 'f(x)=((ax+b)/(cx^(2)+dx+e))'],      // c->e and d->b together
   // must stay as they are
   ['y = ( x + 1 ) ( x - 2 )', 'y=(x+1)(x-2)'],
   ['y = c ^ { 2 } + x', 'y=c^(2)+x'],
@@ -27,6 +28,7 @@ const CASES = [
   ['y = 2 \\times 3 x', 'y=2*3x'],
   ['f ( t ) = t ^ { 2 }', 'f(t)=t^(2)'],
   ['y = d x + b', 'y=dx+b'],
+  ['y = a x ^ { 2 } + d x + c + 1', 'y=ax^(2)+dx+c+1'],
   ['y = a x ^ { 2 } + d x + c', 'y=ax^(2)+dx+c'],
   ['y = \\tan ( x ) + 1', 'y= tan (x)+1'],
   // older rules
