@@ -21,12 +21,12 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
 // and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261210g';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210g';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210g';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210g';
+import { OCR_CONFIG as C } from './config.js?v=20261210h';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210h';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210h';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210h';
 
-export const VERSION = '20261210g';
+export const VERSION = '20261210h';
 
 let worker = null;
 let state = 'idle';
@@ -70,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261210g', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261210h', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};

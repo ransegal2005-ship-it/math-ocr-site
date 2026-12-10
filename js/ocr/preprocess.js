@@ -919,7 +919,8 @@ function fixExponentEights(canvas, tokens) {
   // short) and sits beside the writing, not out in the margin
   const line = real.filter(c => c.y1 >= bottom - H * 0.45);
   const lx0 = Math.min(...line.map(c => c.x0)), lx1 = Math.max(...line.map(c => c.x1));
-  const raised = real.filter(c => c.y1 < bottom - H * 0.45 && c.h < H * 0.8 &&
+  // (a handwritten exponent can be as big as the letters: what makes it one is that it ends well above the line)
+  const raised = real.filter(c => c.y1 < bottom - H * 0.45 && c.h < H * 1.3 &&
     c.h >= H * 0.25 && c.w >= H * 0.15 && c.x1 >= lx0 && c.x0 <= lx1 + H).sort((a, b) => a.x0 - b.x0);
   if (raised.length !== exps.length) return 0;
   let changed = 0;
