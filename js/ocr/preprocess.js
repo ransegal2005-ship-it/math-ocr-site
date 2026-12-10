@@ -13,6 +13,7 @@
 //   5b. thin faint strokes (the bar of an e, the join of b/d): gentle sharpening + adaptive (local) threshold,
 //      kept only where they touch the writing and are not on a notebook line
 //   6. remove specks far smaller than a pen dot ("−", "=", "·" stay)
+//   6b. thin pencil only (strokes 1–2px): 1px dilation, so thin inner lines (e, b/d) survive the model's downscale
 //   7. crop to the ink with a white margin; black-and-white for photos, gray levels for clean screenshots
 //
 // Variants (for a second try when the model returns garbage such as a table):
@@ -369,6 +370,13 @@ function dropEdgeClutter(mask, w, h) {
   const letterH = Math.max(12, median(heights.filter((_, k) => sizes[k] >= big)) || 0);
   for (const horizontal of [true, false]) {           // true: left / right strips (columns)
     const len = horizontal ? w : h, across = horizontal ? h : w;
+    const ext = new Map();                                            // extent of each piece across the strip
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const id = lab[y * w + x]; if (!id) continue;
+      const a = horizontal ? y : x, e = ext.get(id);
+      if (!e) ext.set(id, [a, a]); else { if (a < e[0]) e[0] = a; if (a > e[1]) e[1] = a; }
+    }
+    const heightsOrWidths = (id) => { const e = ext.get(id); return e ? e[1] - e[0] + 1 : 0; };
     const prof = new Uint32Array(len);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) prof[horizontal ? x : y]++;
     for (const fromEnd of [false, true]) {
@@ -389,13 +397,56 @@ function dropEdgeClutter(mask, w, h) {
       }
       const inStrip = [...ids];
       const smallOnes = inStrip.filter(id => sizes[id - 1] < big).length;
-      if (inStrip.length < 6 && smallOnes < inStrip.length) continue;  // a few real strokes: keep them
+      // a piece as tall (wide) as most of the photo is the edge of the paper, not a letter
+      const spans = inStrip.some(id => heightsOrWidths(id) >= across * 0.6);
+      if (!spans && inStrip.length < 6 && smallOnes < inStrip.length) continue;  // a few real strokes: keep them
       for (let i = 0; i <= end; i++) for (let a = 0; a < across; a++) {
         const u = fromEnd ? len - 1 - i : i;
         mask[horizontal ? a * w + u : u * w + a] = 0;
       }
     }
   }
+}
+
+// 1px dilation (3×3): a copy of the mask with every stroke one pixel thicker on each side
+function dilate(mask, w, h) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!mask[y * w + x]) continue;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) out[yy * w + xx] = 1;
+    }
+  }
+  return out;
+}
+
+// the white inside a closed letter (the eye of an e, the bowl of a d, the inside of "(x)") must stay
+// open: where the dilation covered more than half of such a hole, that hole is given back
+function keepHoles(mask, thick, w, h) {
+  const n = w * h, outside = new Uint8Array(n), stack = new Int32Array(n);
+  let top = 0;
+  const push = (q) => { if (!mask[q] && !outside[q]) { outside[q] = 1; stack[top++] = q; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (top) {
+    const p = stack[--top], x = p % w;
+    if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (p >= w) push(p - w); if (p < n - w) push(p + w);
+  }
+  const seen = new Uint8Array(n);
+  for (let s = 0; s < n; s++) {
+    if (mask[s] || outside[s] || seen[s]) continue;
+    const hole = []; top = 0; stack[top++] = s; seen[s] = 1;
+    while (top) {
+      const p = stack[--top], x = p % w; hole.push(p);
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q >= 0 && q < n && !mask[q] && !outside[q] && !seen[q]) { seen[q] = 1; stack[top++] = q; }
+      }
+    }
+    const covered = hole.filter(p => thick[p]).length;
+    if (covered > hole.length * 0.5) for (const p of hole) thick[p] = 0;
+  }
+  return thick;
 }
 
 function median(a) { if (!a.length) return 0; const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
@@ -540,6 +591,12 @@ export function cleanPhoto(source, opts = {}) {
   const stroke = strokeWidth(mask, w, h);
   removeSpecks(mask, w, h, Math.max(3, Math.round(stroke * stroke * 0.6)), Math.max(2, stroke));
 
+  // 6b. thin pencil (strokes 1–2px wide): thicken every stroke by 1px (dilation), so that the bar of an e,
+  //     the join of a b/d and a light x stay visible after the model shrinks the picture to 384px.
+  //     Not for normal pen strokes: there it only glues neighbouring letters together.
+  const thick = stroke <= 2 ? keepHoles(mask, dilate(mask, w, h), w, h) : null;
+  if (thick) for (let i = 0; i < n; i++) if (thick[i] && !mask[i]) mask[i] = 2;     // 2 = added by the dilation
+
   // 7. crop + paint
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) {
@@ -552,6 +609,7 @@ export function cleanPhoto(source, opts = {}) {
   for (let i = 0; i < n; i++) {
     let v;
     if (!mask[i]) v = 255;                                                   // paper, lines, specks -> white
+    else if (mask[i] === 2) v = binarize ? 100 : Math.min(flat[i], Math.max(0, cut - soft));   // thickened edge: dark
     else if (binarize) v = Math.max(0, Math.min(110, ((flat[i] - (cut - soft)) / soft) * 128));   // core -> black, faint strokes dark too
     else v = flat[i];
     d[4 * i] = d[4 * i + 1] = d[4 * i + 2] = v; d[4 * i + 3] = 255;

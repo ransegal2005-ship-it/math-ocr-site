@@ -109,7 +109,7 @@ export function stackToFrac(latex) {
 /**
  * Handwriting look-alikes, fixed by their place in a school function (LaTeX already joined, no spaces).
  *   function names:  eos(x) -> \cos(x)   s1n x -> \sin x   1n(x) / In(x) -> \ln(x)   1og(x) -> \log(x)
- *   context:         c^{x} -> e^{x} (a base raised to x is Euler's e)   b(x)= at the start -> f(x)=
+ *   context:         c^{x}, c^{-x}, c^{kx} -> e^… (c^{2} stays)   b(x)= at the start -> f(x)=
  *   by position:     \times with no x in the formula, or before ^ -> x  ("2\times^{2}" -> "2x^{2}")
  *                    a lone l or | next to digits / signs -> 1        ("x+l" -> "x+1")
  *                    z next to digits or x, or as an exponent -> 2     ("zx" -> "2x", "x^{z}" -> "x^{2}")
@@ -134,8 +134,12 @@ export function fixLookalikes(latex) {
   fn('1n|In|\\|n', 'ln');
   s = s.replace(/\\(cos|sin|tan|log|ln) (?=[^A-Za-z])/g, '\\$1');    // "\cos (x)" -> "\cos(x)"
 
-  // a letter raised to a power with x in it, read as c: it is e (e^x, e^{2x})
-  s = s.replace(new RegExp(`${NOT_WORD}c(?=\\^(?:x|\\{[^{}]*x))`, 'g'), 'e');
+  // c raised to a power that is not just a number is e (e^x, e^{2x}, e^{-x}, e^{kx});
+  // c^{2} / c^{-1} (a parameter squared / inverted) stay
+  s = s.replace(new RegExp(`${NOT_WORD}c(?=\\^)`, 'g'), (m, at) => {
+    const exp = readPower(s, at + 1);
+    return /^-?\d+(?:\.\d+)?$/.test(exp) ? 'c' : 'e';
+  });
 
   // "b(x) =" (or any other single letter) at the start: the name of the function is f
   s = s.replace(/^((?:\\mathrm\{)?)\s*(?![fghy])[A-Za-z]\s*\(\s*x\s*\)\s*=/, '$1f(x)=');
@@ -146,6 +150,10 @@ export function fixLookalikes(latex) {
   s = s.replace(/(?<![\\A-Za-z])X(?![A-Za-z])/g, 'x');
   // a dot where nothing is multiplied yet (start, after "=", "{" or "("): a speck, not a sign ("\cdot ax+b")
   s = s.replace(/^\s*(?:\\cdot(?![A-Za-z])|\.)\s*/, '').replace(/([=({])\s*\\cdot(?![A-Za-z])\s*/g, '$1');
+
+  // a round handwritten x ")(" (two half circles back to back) read as a stray ")(" that closes and
+  // opens nothing: "2)(^{2}+1" -> "2x^{2}+1". Real products of brackets "(x+1)(x-2)" are kept.
+  s = strayParensToX(s);
 
   // × (or ·) written for x
   // - before ^, or with no x anywhere in the formula
@@ -175,6 +183,38 @@ export function fixLookalikes(latex) {
   s = s.replace(new RegExp(`(?<=\\d)s(?![A-Za-z])|${NOT_WORD}s(?=\\d)`, 'g'), '5');
   s = s.replace(/(?<=\d)b(?=\d)/g, '6');
   return fixParameterOrder(s);
+}
+
+// the exponent after the "^" at index i (no spaces): "{2x}" -> "2x", "x" -> "x"
+function readPower(s, i) {
+  let j = i + 1;
+  while (s[j] === ' ') j++;
+  if (s[j] !== '{') return s[j] === '\\' ? (/^\\[A-Za-z]+/.exec(s.slice(j)) || [''])[0] : (s[j] || '');
+  let depth = 0;
+  for (let k = j; k < s.length; k++) {
+    if (s[k] === '{') depth++;
+    else if (s[k] === '}' && --depth === 0) return s.slice(j + 1, k).replace(/\s+/g, '');
+  }
+  return s.slice(j + 1).replace(/\s+/g, '');
+}
+
+// ")(" where the ")" closes nothing and the "(" is never closed -> x
+function strayParensToX(s) {
+  const open = [], partner = new Map();
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '(' && s[i - 1] !== '\\') open.push(i);
+    else if (s[i] === ')' && s[i - 1] !== '\\' && open.length) { const j = open.pop(); partner.set(i, j); partner.set(j, i); }
+  }
+  let out = s;
+  const re = /\)\s*\(/g;
+  let m;
+  const hits = [];
+  while ((m = re.exec(s))) {
+    const close = m.index, op = m.index + m[0].length - 1;
+    if (!partner.has(close) && !partner.has(op) && !/\\(?:left|right)\s*$/.test(s.slice(0, close))) hits.push([close, op]);
+  }
+  for (const [a, b] of hits.reverse()) out = out.slice(0, a) + 'x' + out.slice(b + 1);
+  return out;
 }
 
 /**
