@@ -1,32 +1,42 @@
 // js/ocr/math-ocr.js
-// נקודת הכניסה של מודול ה-OCR המקומי. index.html משתמש רק במה שמוגדר כאן (window.MathOCR).
-// Public API of the local math-OCR module. Everything runs in the user's browser:
-// no API keys, no server of ours. The model files come once from the Hugging Face CDN
-// and are then served from the browser's cache.
+// נקודת הכניסה של מודול ה-OCR. index.html משתמש רק במה שמוגדר כאן (window.MathOCR).
+// Public API of the math-OCR module. Everything runs in the user's browser: no API keys, no server
+// of ours. The model files come once from the Hugging Face CDN and are then served from the browser's cache.
 //
 //   MathOCR.isSupported()                 -> boolean
-//   await MathOCR.isCached()              -> true if the model is already in the browser's cache
+//   await MathOCR.isCached()              -> true if the current engine is already in the browser's cache
 //   await MathOCR.load(onProgress?)       -> loads the engine (once); onProgress({ loaded, total, percent })
-//   await MathOCR.recognize(canvasOrImage, { onProgress? })
-//        -> { latex, cleaned, plain, ms, preview, photo }
+//   await MathOCR.recognize(canvasOrImage, { onProgress?, validate? })
+//        -> { latex, cleaned, plain, ms, preview, photo, engine }
 //           plain   = expression text for NZ.normalize()
 //           preview = data URL of the cleaned black-and-white picture the model read
 //           photo   = true when the picture was treated as a camera photo (shadows removed, black-and-white)
+//           engine  = label of the engine that gave the answer ("TexTeller", "Pix2Text", cloud)
+//   MathOCR.engine                        -> { name, label, approxDownloadMB } of the engine in use
+//   MathOCR.setEngine(name | 'auto')      -> choose the engine on this device (kept in localStorage)
 //   MathOCR.tidyParens(text)              -> removes parentheses that change nothing
 //   MathOCR.suggestions(text)             -> look-alike letters to offer as one-tap swaps (b↔d, c↔e)
 //   MathOCR.state                         -> 'idle' | 'loading' | 'ready' | 'error'
 //
+// Engines (config.js): engineOrder[0] first; if it cannot load on this device, or fails while reading,
+// the next one takes over, so a result always comes. An optional cloud recognizer (config.remote) is
+// tried before them, with a timeout, and falls back to them on any failure.
+//
 // Loaded from index.html with:  <script type="module" src="./js/ocr/math-ocr.js"></script>
 
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
-// When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
-// and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261210h';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210h';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210h';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210h';
+// When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below (and in
+// ocr-worker.js), and OCR_FILES_VERSION + the <script src> in index.html.
+import { OCR_CONFIG as C } from './config.js?v=20261211b';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261211b';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261211b';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261211b';
+import { recognizeRemote } from './remote-engine.js?v=20261211b';
 
-export const VERSION = '20261210h';
+export const VERSION = '20261211b';
+
+const STORE_KEY = 'mathocr.engine';         // 'auto' | an engine name (chosen by the user)
+const FALLBACK_KEY = 'mathocr.fallback';    // an engine that could not run on this device (memory / browser)
 
 let worker = null;
 let state = 'idle';
@@ -35,7 +45,9 @@ let lastProgress = null;
 const progressListeners = new Set();
 const pending = new Map();     // recognition id -> { resolve, reject, timer }
 let nextId = 1;
-let loadWaiter = null;         // { resolve, reject } of the running load
+const loadWaiters = new Map(); // engine -> { resolve, reject } of its running load
+const readyEngines = new Set();
+let active = null;             // the engine in use (name)
 
 function userError(message, details) {
   const e = new Error(message);
@@ -44,24 +56,44 @@ function userError(message, details) {
   return e;
 }
 
+function store(key, value) {
+  try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (_) { /* private mode */ }
+}
+function stored(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+
+/** the engines to try, in order, on this device */
+function engineQueue() {
+  const all = C.engineOrder.filter(n => C.engines[n]);
+  const chosen = stored(STORE_KEY);
+  if (chosen && chosen !== 'auto' && C.engines[chosen]) return [chosen, ...all.filter(n => n !== chosen)];
+  const broken = stored(FALLBACK_KEY);
+  return broken ? [...all.filter(n => n !== broken), ...all.filter(n => n === broken)] : all;
+}
+function currentEngine() { return active || engineQueue()[0]; }
+function nextEngine(name) { const q = engineQueue(); return q[q.indexOf(name) + 1] || null; }
+
 // Turns a technical failure into a short Hebrew explanation (the technical text stays in details).
 function explain(raw) {
   const t = String(raw || '');
   if (/fetch|network|Failed to load|load failed|NetworkError|ERR_|404|403|CORS/i.test(t)) {
-    return userError('לא הצלחנו להוריד את מנוע הזיהוי. בדקו את החיבור לאינטרנט ונסו שוב (צריך אינטרנט רק בפעם הראשונה).', t);
+    return Object.assign(userError('לא הצלחנו להוריד את מנוע הזיהוי. בדקו את החיבור לאינטרנט ונסו שוב (צריך אינטרנט רק בפעם הראשונה).', t), { kind: 'network' });
   }
   if (/memory|OOM|allocation|RangeError: Array buffer/i.test(t)) {
-    return userError('אין מספיק זיכרון במכשיר להפעלת מנוע הזיהוי. סגרו לשוניות אחרות ונסו שוב.', t);
+    return Object.assign(userError('אין מספיק זיכרון במכשיר להפעלת מנוע הזיהוי. סגרו לשוניות אחרות ונסו שוב.', t), { kind: 'device' });
   }
   if (/WebAssembly|wasm/i.test(t)) {
-    return userError('הדפדפן הזה לא תומך במנוע הזיהוי. נסו Chrome, Edge או Safari מעודכנים.', t);
+    return Object.assign(userError('הדפדפן הזה לא תומך במנוע הזיהוי. נסו Chrome, Edge או Safari מעודכנים.', t), { kind: 'device' });
   }
-  return userError('מנוע הזיהוי נתקל בשגיאה. נסו שוב.', t);
+  return Object.assign(userError('מנוע הזיהוי נתקל בשגיאה. נסו שוב.', t), { kind: 'engine' });
 }
 
 function failAll(err) {
   state = 'error';
-  if (loadWaiter) { loadWaiter.reject(err); loadWaiter = null; }
+  for (const w of loadWaiters.values()) w.reject(err);
+  loadWaiters.clear();
+  readyEngines.clear();
   for (const p of pending.values()) { clearTimeout(p.timer); p.reject(err); }
   pending.clear();
   loadPromise = null;
@@ -70,17 +102,18 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261210h', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261211b', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'progress') {
       const percent = m.total ? Math.min(100, Math.round((m.loaded / m.total) * 100)) : 0;
-      lastProgress = { loaded: m.loaded, total: m.total, percent };
+      lastProgress = { loaded: m.loaded, total: m.total, percent, engine: m.engine };
       for (const fn of progressListeners) { try { fn(lastProgress); } catch (_) { /* listener bug */ } }
     } else if (m.type === 'ready') {
-      state = 'ready';
-      if (loadWaiter) { loadWaiter.resolve({ ms: m.ms }); loadWaiter = null; }
+      readyEngines.add(m.engine);
+      const w = loadWaiters.get(m.engine);
+      if (w) { loadWaiters.delete(m.engine); w.resolve({ ms: m.ms }); }
     } else if (m.type === 'result') {
       const p = pending.get(m.id);
       if (!p) return;
@@ -90,10 +123,8 @@ function getWorker() {
       const err = explain(`${m.message}${m.details ? ' | ' + m.details : ''}`);
       const p = m.id != null && pending.get(m.id);
       if (p) { pending.delete(m.id); clearTimeout(p.timer); p.reject(err); }
-      if (state !== 'ready') {          // the failure happened while loading
-        state = 'error'; loadPromise = null;
-        if (loadWaiter) { loadWaiter.reject(err); loadWaiter = null; }
-      }
+      const w = m.id == null && loadWaiters.get(m.engine);   // the failure happened while loading
+      if (w) { loadWaiters.delete(m.engine); w.reject(err); }
     }
   });
 
@@ -108,25 +139,50 @@ function getWorker() {
   return worker;
 }
 
+function loadEngine(name) {
+  if (readyEngines.has(name)) return Promise.resolve({ ms: 0 });
+  return new Promise((resolve, reject) => {
+    const prev = loadWaiters.get(name);
+    if (prev) { loadWaiters.set(name, { resolve: (v) => { prev.resolve(v); resolve(v); }, reject: (e) => { prev.reject(e); reject(e); } }); return; }
+    loadWaiters.set(name, { resolve, reject });
+    getWorker().postMessage({ type: 'load', engine: name });
+  });
+}
+
+/** moves to the next engine after `name` failed; resolves with the new engine's name or null */
+async function fallBack(name, err) {
+  const next = nextEngine(name);
+  if (!next) return null;
+  // the device cannot run this engine (memory, old browser): remember it, so the next visit starts right
+  if (err && err.kind === 'device' && stored(STORE_KEY) !== name) store(FALLBACK_KEY, name);
+  console.warn(`[MathOCR] ${C.engines[name].label} failed (${err && err.details || err}), using ${C.engines[next].label}`);
+  try { getWorker().postMessage({ type: 'unload', engine: name }); } catch (_) { /* worker gone */ }
+  readyEngines.delete(name);
+  await loadEngine(next);
+  active = next;
+  return next;
+}
+
 export function isSupported() {
   return typeof Worker !== 'undefined' && typeof WebAssembly === 'object' && typeof document !== 'undefined';
 }
 
-/** true when the model files are already in the Cache API (the next load is fast and offline). */
-export async function isCached() {
+/** true when the current engine's files are already in the Cache API (the next load is fast and offline). */
+export async function isCached(name = currentEngine()) {
   try {
     if (!('caches' in self)) return false;
+    const E = C.engines[name];
     const cache = await caches.open(C.cacheName);
     const keys = await cache.keys();
-    const dir = C.modelSubfolder ? `${C.modelSubfolder}/` : '';
-    const base = `${C.modelId}/resolve/${C.modelRevision}/${dir}`;
-    return C.modelFiles.every(f => keys.some(r => r.url.endsWith(base + f)));
+    const dir = E.modelSubfolder ? `${E.modelSubfolder}/` : '';
+    const base = `${E.modelId}/resolve/${E.modelRevision}/${dir}`;
+    return E.modelFiles.every(f => keys.some(r => r.url.endsWith(base + f)));
   } catch (_) {
     return false;
   }
 }
 
-/** Loads the engine once. Calling it again returns the same promise. */
+/** Loads the engine once (and the next one if it cannot load). Calling it again returns the same promise. */
 export function load(onProgress) {
   if (onProgress) {
     progressListeners.add(onProgress);
@@ -137,33 +193,60 @@ export function load(onProgress) {
   if (!loadPromise) {
     state = 'loading';
     lastProgress = null;
-    loadPromise = new Promise((resolve, reject) => {
-      loadWaiter = { resolve, reject };
-      getWorker().postMessage({ type: 'load' });
-    });
-    loadPromise.catch(() => { /* handled by the caller */ });
+    loadPromise = (async () => {
+      let name = currentEngine();
+      for (;;) {
+        try {
+          const r = await loadEngine(name);
+          active = name; state = 'ready';
+          return r;
+        } catch (err) {
+          const next = nextEngine(name);
+          // a download failure: the next engine helps only if it is already in the cache (no network) –
+          // or if only this engine's files are gone (404). Otherwise say so instead of a second failing download.
+          if (!next) throw err;
+          if (err.kind === 'network' && !/\b404\b/.test(err.details) && !(await isCached(next))) throw err;
+          if (err.kind === 'device' && stored(STORE_KEY) !== name) store(FALLBACK_KEY, name);
+          console.warn(`[MathOCR] ${C.engines[name].label} could not load (${err.details}), using ${C.engines[next].label}`);
+          lastProgress = null;
+          name = next;
+        }
+      }
+    })();
+    loadPromise.catch(() => { state = 'error'; loadPromise = null; });
   }
   const p = loadPromise;
   if (onProgress) p.finally(() => progressListeners.delete(onProgress)).catch(() => {});
   return p;
 }
 
-/**
- * @param {HTMLCanvasElement|ImageBitmap|HTMLImageElement} source  the cropped picture of the equation
- * @param {{ onProgress?: Function }} [opts]  progress of the first-time download
- */
-// one pass of the model over one cleaned picture
+/** Chooses the engine on this device: an engine name from config.js, or 'auto' (the default order). */
+export function setEngine(name) {
+  if (name !== 'auto' && !C.engines[name]) throw new Error(`unknown engine ${name}`);
+  store(STORE_KEY, name === 'auto' ? null : name);
+  if (name !== 'auto') store(FALLBACK_KEY, null);   // the user asked for it: try it again
+  const want = currentEngineAfterChoice();
+  if (want !== active) {
+    if (active && worker) { try { worker.postMessage({ type: 'unload', engine: active }); } catch (_) { /* gone */ } readyEngines.delete(active); }
+    active = null; state = 'idle'; loadPromise = null; lastProgress = null;
+  }
+}
+function currentEngineAfterChoice() { return engineQueue()[0]; }
+
+// one pass of the engine in use over one cleaned picture
 async function runModel(cv) {
+  const name = currentEngine();
   const { data } = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
   const id = nextId++;
-  return new Promise((resolve, reject) => {
+  const r = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`));
+      reject(Object.assign(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`), { kind: 'timeout' }));
     }, C.inferenceTimeoutMs);
     pending.set(id, { resolve, reject, timer });
-    getWorker().postMessage({ type: 'recognize', id, rgba: data, width: cv.width, height: cv.height }, [data.buffer]);
+    getWorker().postMessage({ type: 'recognize', engine: name, id, rgba: data, width: cv.width, height: cv.height }, [data.buffer]);
   });
+  return r;
 }
 
 // signs that the model read the picture as a table / several rows (usually notebook lines left in it)
@@ -236,7 +319,7 @@ function inside(small, big) {
 async function readPart(canvas, wholeTex) {
   const first = await runModel(canvas);
   let ms = first.ms || 0;
-  const fix = (raw) => { const t = partLatex(raw); return t ? fixLetters(canvas, t).latex : null; };
+  const fix = (raw) => { const t = partLatex(raw); return t ? (flag('fixLetters') ? fixLetters(canvas, t).latex : t) : null; };
   const own = fix(first.latex), other = wholeTex ? fix(wholeTex) : null;   // same shape checks on both
   if (!own || !other) return { latex: own || other, ms };
   const A = symbols(own), B = symbols(other);
@@ -286,28 +369,101 @@ async function readFractionParts(canvas, latex, validate) {
     if (!joined) return null;
     return { ok: checkLatex(joined, validate), ms: (top.ms || 0) + (bottom.ms || 0) };
   } catch (e) {
-    if (!e.userFacing || /זמן/.test(e.message)) throw e;   // engine failure: report it
+    if (!e.userFacing || e.kind) throw e;                    // engine failure / timeout: report it
     return null;                                             // the parts did not read well: keep the first reading
   }
 }
 
+// a setting of the engine in use (config.js)
+function flag(name) { return !!C.engines[currentEngine()][name]; }
+
 /**
  * Picture -> plottable expression.
- * Tries up to three cleanings of the picture, in order, and returns the first one the model reads as a
+ * Tries up to three cleanings of the picture, in order, and returns the first one the engine reads as a
  * valid function: 'auto' (normal), 'strict' (only the darkest ink: for squared/lined paper),
  * 'gentle' (gray levels, no black-and-white: for faint pencil).
  * @param {HTMLCanvasElement|ImageBitmap|HTMLImageElement} source
  * @param {{ onProgress?: Function, validate?: (plain: string) => boolean }} [opts]
  *        validate: extra check of the plain expression (e.g. that the app's own parser accepts it)
- * @returns {Promise<{latex, cleaned, plain, ms, preview, photo, variant, attempts}>}
+ * @returns {Promise<{latex, cleaned, plain, ms, preview, photo, variant, attempts, engine}>}
  *          on failure the thrown error carries .preview (the last cleaned picture)
  */
 export async function recognize(source, opts = {}) {
   // on this thread (needs a <canvas>): shadows, grey paper, notebook lines and specks are removed
   const first = cleanPhoto(source, { variant: 'auto' });
   if (!first.inkFound) throw userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.');
-  await load(opts.onProgress);
 
+  // 1. the cloud recognizer, when one is set up: a few seconds at most, then the device takes over
+  if (C.remote && C.remote.url) {
+    try {
+      const r = await recognizeRemote(first.canvas, C.remote);
+      const ok = checkLatex(r.latex, opts.validate);
+      return { ...ok, ms: r.ms, preview: first.canvas.toDataURL('image/png'), photo: first.photo, variant: 'auto', attempts: 1, engine: C.remote.label };
+    } catch (e) {
+      console.warn('[MathOCR] cloud recognizer:', e.details || e.message, '- reading on the device');
+    }
+  }
+
+  // 2. the engines on the device; an engine that breaks (not "unclear picture") hands over to the next one
+  await load(opts.onProgress);
+  for (;;) {
+    const name = currentEngine();
+    let r;
+    try {
+      r = { ...(await readOnDevice(source, first, opts)), engine: C.engines[name].label };
+    } catch (e) {
+      const engineFailure = !e.userFacing || e.kind === 'engine' || e.kind === 'device' || e.kind === 'timeout';
+      if (engineFailure && nextEngine(name)) {
+        try { if (!(await fallBack(name, e))) throw e; } catch (_) { throw e; }
+        continue;
+      }
+      // the picture gave no plottable function: a second opinion from the other engine, if there is one
+      const second = await secondOpinion(name, source, first, opts);
+      if (second) return second;
+      throw e;
+    }
+    // a reading that looks wrong (a capital letter where a function has none: "V(x+4)" for √(x+4)):
+    // ask the other engine, and keep its answer only if it looks right
+    if (suspicious(r.plain)) {
+      const second = await secondOpinion(name, source, first, opts);
+      if (second && !suspicious(second.plain)) return second;
+    }
+    return r;
+  }
+}
+
+/**
+ * A capital letter in the expression: school functions almost never have one (TexTeller writes √ as "V",
+ * 4 as "A"). The amplitude in "A sin x" / "A cos x" is the exception.
+ */
+function suspicious(plain) {
+  const t = String(plain || '').replace(/\bA\s*\*?\s*(?:sin|cos|tan)\b/g, '');
+  return /[A-Z]/.test(t);
+}
+
+/**
+ * Reads the same picture with the next engine (only when the first one is the device's main engine,
+ * never in a loop). It costs that engine's first download, so it runs only for a doubtful reading.
+ * @returns {Promise<object|null>} the result, or null when it fails too
+ */
+async function secondOpinion(name, source, first, opts) {
+  const other = nextEngine(name);
+  if (!other || C.engines[name].secondOpinion === false) return null;
+  const was = active;
+  try {
+    await loadEngine(other);
+    active = other;
+    const r = await readOnDevice(source, first, opts);
+    return { ...r, engine: C.engines[other].label, secondOpinion: true };
+  } catch (e) {
+    console.warn(`[MathOCR] second opinion (${C.engines[other].label}) failed:`, e.details || e.message);
+    return null;
+  } finally {
+    active = was;                        // the main engine stays the main engine
+  }
+}
+
+async function readOnDevice(source, first, opts) {
   const variants = ['auto', 'strict', 'gentle'];
   let lastError = null, preview = null, totalMs = 0, fallback = null;
   for (let k = 0; k < variants.length; k++) {
@@ -319,7 +475,7 @@ export async function recognize(source, opts = {}) {
       totalMs += result.ms || 0;
       let latex = String(result.latex || '');
       // one line (no fraction, no rows): b/d and e/c by their shape in the picture
-      if (!/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
+      if (flag('fixLetters') && !/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
       let ok = null, bad = null;
       try { ok = checkLatex(latex, opts.validate); } catch (e) {
         if (!e.userFacing) throw e;
@@ -327,7 +483,7 @@ export async function recognize(source, opts = {}) {
       }
       const info = { preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
       // a big fraction: read the numerator and the denominator again, each on its own
-      const split = latex.trim() ? await readFractionParts(cleaned.canvas, latex, opts.validate) : null;
+      const split = flag('splitFractions') && latex.trim() ? await readFractionParts(cleaned.canvas, latex, opts.validate) : null;
       if (split) { totalMs += split.ms; return { ...info, ...split.ok, ms: totalMs, split: true }; }
       if (bad) throw bad;
       const found = { ...ok, ...info };
@@ -336,7 +492,7 @@ export async function recognize(source, opts = {}) {
       if (TABLE_LIKE.test(latex) && k < variants.length - 1) { fallback = fallback || found; continue; }
       return { ...found, ms: totalMs };
     } catch (e) {
-      if (!e.userFacing || /זמן/.test(e.message)) { e.preview = preview; throw e; }   // engine failure / timeout: no retry
+      if (!e.userFacing || e.kind) { e.preview = preview; throw e; }   // engine failure / timeout: no retry here
       lastError = e;
     }
   }
@@ -346,8 +502,11 @@ export async function recognize(source, opts = {}) {
 }
 
 export const MathOCR = {
-  version: VERSION, isSupported, isCached, load, recognize, tidyParens, suggestions: lookalikeSuggestions,
+  version: VERSION, isSupported, isCached, load, recognize, setEngine, tidyParens, suggestions: lookalikeSuggestions,
   get state() { return state; },
+  get engine() { const n = currentEngine(); const E = C.engines[n]; return { name: n, label: E.label, approxDownloadMB: E.approxDownloadMB }; },
+  get engineChoice() { return stored(STORE_KEY) || 'auto'; },
+  engines: Object.fromEntries(Object.entries(C.engines).map(([n, E]) => [n, { label: E.label, approxDownloadMB: E.approxDownloadMB }])),
   config: C,
 };
 
