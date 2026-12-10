@@ -107,10 +107,21 @@ export function fixLookalikes(latex) {
   // "b(x) =" (or any other single letter) at the start: the name of the function is f
   s = s.replace(/^((?:\\mathrm\{)?)\s*(?![fghy])[A-Za-z]\s*\(\s*x\s*\)\s*=/, '$1f(x)=');
 
-  // × written for x
+  // × (or ·) written for x
+  // - before ^, or with no x anywhere in the formula
+  // - where a multiplication sign cannot stand: right after "(", "=", "+", "-" or "{", or right before
+  //   "+", "-", "=", ")", "}" or the end ("ax+b" read as "a\times+b" would lose its x: a*+b -> a+b)
+  s = s.replace(/\\(?:times|cdot)(?=\s*\^)/g, 'x');
+  s = s.replace(/(^|[(=+\-{])\s*\\(?:times|cdot)(?![A-Za-z])/g, '$1x');
+  s = s.replace(/\\(?:times|cdot)(?![A-Za-z])\s*(?=[+\-=)}\]]|$)/g, 'x');
   const hasX = /x/.test(s.replace(/\\[A-Za-z]+/g, ' '));
-  s = s.replace(/\\times(?=\s*\^)/g, 'x');
   if (!hasX) s = s.replace(/\\times/g, 'x');
+
+  // a handwritten x read as t: in a function of x ("f(x) =", or x elsewhere) a lone t is that x
+  if (/x/.test(s.replace(/\\[A-Za-z]+/g, ' ')) && !/^(?:\\mathrm\{)?\s*[A-Za-z]\s*\(\s*t\s*\)/.test(s)) {
+    // (a run of letters is a product of one-letter names, "at" = a·t, unless it is a function word)
+    s = s.replace(/(?<![\\A-Za-z])[A-Za-z]+/g, run => (/sin|cos|tan|cot|log|ln|exp|sqrt|abs|text|left|right/.test(run) ? run : run.replace(/t/g, 'x')));
+  }
 
   // l and | standing alone (not a word, not |x| absolute value pairs) -> 1
   s = s.replace(new RegExp(`${NOT_WORD}l(?![A-Za-z])`, 'g'), '1');
@@ -123,7 +134,47 @@ export function fixLookalikes(latex) {
   }
   s = s.replace(new RegExp(`(?<=\\d)s(?![A-Za-z])|${NOT_WORD}s(?=\\d)`, 'g'), '5');
   s = s.replace(/(?<=\d)b(?=\d)/g, '6');
-  return s;
+  return fixParameterOrder(s);
+}
+
+/**
+ * Parameters are named in alphabetical order, each once: a, b, c, d, e. When the reading has one of
+ * them twice and its look-alike is missing, and swapping that one letter makes the whole row of
+ * parameters run a, b, c, d, e in reading order, it is the look-alike:
+ *   \frac{ax+b}{cx^{2}+bx+e}   (a b c b e)  -> \frac{ax+b}{cx^{2}+dx+e}   (a b c d e)
+ *   ax^{2}+bx+c+dx^{3}... unchanged when the order does not say anything (a numerator and a
+ *   denominator with the same letters, e^{x}, a single repeated letter with no free look-alike).
+ */
+export function fixParameterOrder(latex) {
+  const s = String(latex);
+  const SWAP = { b: 'd', d: 'b', c: 'e', e: 'c' };
+  const plain = s.replace(/\\[A-Za-z]+/g, m => ' '.repeat(m.length));   // \frac, \cdot … out of the way
+  const params = [];
+  const re = /[a-z]+/g;
+  let m;
+  while ((m = re.exec(plain))) {
+    // a run of letters is a product of one-letter names (ax, bx), unless it holds a function word
+    if (/sin|cos|tan|cot|log|ln|exp|sqrt|abs/.test(m[0])) continue;
+    for (let k = 0; k < m[0].length; k++) {
+      const ch = m[0][k], at = m.index + k;
+      if (ch < 'a' || ch > 'e') continue;
+      if (ch === 'e' && /^\s*\^/.test(s.slice(at + 1))) continue;       // e^{…} is Euler's number
+      params.push({ ch, at });
+    }
+  }
+  if (params.length < 3) return s;
+  const letters = params.map(p => p.ch);
+  const increasing = (arr) => arr.every((c, i) => i === 0 || c > arr[i - 1]);
+  if (increasing(letters)) return s;
+  let fix = null;
+  for (let i = 0; i < letters.length; i++) {
+    const to = SWAP[letters[i]];
+    if (!to || letters.filter(c => c === letters[i]).length < 2 || letters.includes(to)) continue;
+    const trial = letters.slice(); trial[i] = to;
+    if (increasing(trial)) { if (fix) return s; fix = { at: params[i].at, to }; }   // two ways: unsure, leave it
+  }
+  if (!fix) return s;
+  return s.slice(0, fix.at) + fix.to + s.slice(fix.at + 1);
 }
 
 /**

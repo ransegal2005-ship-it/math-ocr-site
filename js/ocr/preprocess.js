@@ -123,9 +123,10 @@ function findLines(mask, w, h) {
       const off = Math.ceil(Math.abs(s) * len) + 2;
       const bins = Math.ceil((across + 2 * off) / 2);
       const cover = new Uint16Array(bins), last = new Int32Array(bins).fill(-1);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        if (!mask[y * w + x]) continue;
-        const u = horizontal ? x : y, v = horizontal ? y : x;
+      // u (the position along the line) in the outer loop, so that a thick stroke, which puts several
+      // pixels of one position into the same band, still counts that position once
+      for (let u = 0; u < len; u++) for (let v = 0; v < across; v++) {
+        if (!mask[horizontal ? v * w + u : u * w + v]) continue;
         const b = Math.floor((v - s * u + off) / 2);
         if (b < 0 || b >= bins) continue;
         if (last[b] !== u) { last[b] = u; cover[b]++; }     // count every position along the line once
@@ -354,6 +355,49 @@ function addFaintStrokes(mask, flat, w, h, cut, notLine) {
   }
 }
 
+/**
+ * Ink along a side of the photo that is not writing: the edge of the paper, the table, a textured cloth.
+ * Seen from one side, it is a strip of ink that starts at the border, is narrow (≤ 18% of the picture),
+ * is made of many small pieces (texture) or of pieces cut by the border, and is separated from the
+ * writing by an empty gap. Such a strip is removed; writing that only touches the border is kept
+ * (it has no empty gap after it, or it is made of a few big strokes).
+ */
+function dropEdgeClutter(mask, w, h) {
+  const { lab, sizes, heights } = pieces(mask, w, h);
+  if (!sizes.length) return;
+  const big = Math.max(40, Math.max(...sizes) / 8);
+  const letterH = Math.max(12, median(heights.filter((_, k) => sizes[k] >= big)) || 0);
+  for (const horizontal of [true, false]) {           // true: left / right strips (columns)
+    const len = horizontal ? w : h, across = horizontal ? h : w;
+    const prof = new Uint32Array(len);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) prof[horizontal ? x : y]++;
+    for (const fromEnd of [false, true]) {
+      const at = (k) => prof[fromEnd ? len - 1 - k : k];
+      if (!(at(0) || at(1) || at(2))) continue;                       // nothing at this border
+      const minGap = Math.max(6, Math.round(letterH * 0.6));
+      let k = 0, empty = 0, end = -1;
+      for (; k < len; k++) {
+        if (at(k)) { if (empty >= minGap) break; empty = 0; end = k; } else empty++;
+      }
+      if (k >= len || end < 0 || end + 1 > len * 0.18) continue;      // no gap after the strip, or too wide
+      // what is in the strip?
+      const ids = new Set();
+      for (let i = 0; i <= end; i++) for (let a = 0; a < across; a++) {
+        const u = fromEnd ? len - 1 - i : i;
+        const q = horizontal ? a * w + u : u * w + a;
+        if (mask[q]) ids.add(lab[q]);
+      }
+      const inStrip = [...ids];
+      const smallOnes = inStrip.filter(id => sizes[id - 1] < big).length;
+      if (inStrip.length < 6 && smallOnes < inStrip.length) continue;  // a few real strokes: keep them
+      for (let i = 0; i <= end; i++) for (let a = 0; a < across; a++) {
+        const u = fromEnd ? len - 1 - i : i;
+        mask[horizontal ? a * w + u : u * w + a] = 0;
+      }
+    }
+  }
+}
+
 function median(a) { if (!a.length) return 0; const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; }
 
 // connected pieces of ink: label of each pixel (1-based), and the size and height of each piece
@@ -437,7 +481,13 @@ export function cleanPhoto(source, opts = {}) {
 
   // 5. notebook lines
   const { lines, families } = findLines(mask, w, h);
-  const grid = families.h >= 3 || families.v >= 3;
+  // squared / ruled paper: 3+ lines of one direction, spread over the picture. Lines bunched together at
+  // one edge are the edge of the page, a table or a cloth under the paper, not a notebook.
+  const spread = (horizontal) => {
+    const st = lines.filter(L => L.horizontal === horizontal).map(L => L.start);
+    return st.length ? Math.max(...st) - Math.min(...st) : 0;
+  };
+  const grid = (families.h >= 3 && spread(true) >= h * 0.15) || (families.v >= 3 && spread(false) >= w * 0.15);
   let lineBand = null;                                   // notebook lines (to keep them out of the faint strokes)
   if (lines.length && (grid || variant === 'strict')) {
     let light = false;
@@ -477,6 +527,9 @@ export function cleanPhoto(source, opts = {}) {
 
   // 5b. thin faint strokes next to the writing (adaptive threshold + gentle sharpening)
   if (variant !== 'strict') addFaintStrokes(mask, flat, w, h, cut, lineBand);
+
+  // the edge of the page / a table / a textured cloth caught at a side of the photo
+  dropEdgeClutter(mask, w, h);
 
   // safety net: "ink" almost everywhere = the light estimate failed -> gentle picture
   let inkPx = 0;
