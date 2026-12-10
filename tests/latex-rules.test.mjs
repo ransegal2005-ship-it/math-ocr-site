@@ -20,7 +20,9 @@ const CASES = [
   ['y = c ^ { - x }', 'y=e^(-x)'],
   ['y = c ^ { k x }', 'y=e^(kx)'],
   ['f ( x ) = \\frac { a x + b } { e x ^ { 2 } + b x + e }', 'f(x)=((ax+b)/(cx^(2)+dx+e))'],      // c->e and d->b together
+  ['f ( x ) = \\frac { a x ^ { 2 } + b x + C } { a x ^ { 2 } + d x + e }', 'f(x)=((ax^(2)+bx+c)/(ax^(2)+dx+e))'],  // big c read as C
   // must stay as they are
+  ['y = A \\sin ( x )', 'y=A sin (x)'],
   ['y = ( x + 1 ) ( x - 2 )', 'y=(x+1)(x-2)'],
   ['y = c ^ { 2 } + x', 'y=c^(2)+x'],
   ['\\frac { a x ^ { 2 } + b x + c } { a x ^ { 2 } + b x + c }', '((ax^(2)+bx+c)/(ax^(2)+bx+c))'],

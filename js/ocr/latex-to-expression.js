@@ -148,6 +148,11 @@ export function fixLookalikes(latex) {
   s = s.replace(/_\{?\s*(?:x|X|\\times|\\chi)\s*\}?/g, 'x');
   // a capital X in a function of x is that x (not inside a \command)
   s = s.replace(/(?<![\\A-Za-z])X(?![A-Za-z])/g, 'x');
+  // a capital A–E standing alone, in a formula whose parameters are small letters: the small letter
+  // (a big handwritten c is read as C)
+  if (/(?<![\\A-Za-z])[a-e](?![A-Za-z])|(?<![\\A-Za-z])[a-e]x/.test(s)) {
+    s = s.replace(/(?<![\\A-Za-z])([A-E])(?![A-Za-z])/g, (m, L) => L.toLowerCase());
+  }
   // a dot where nothing is multiplied yet (start, after "=", "{" or "("): a speck, not a sign ("\cdot ax+b")
   s = s.replace(/^\s*(?:\\cdot(?![A-Za-z])|\.)\s*/, '').replace(/([=({])\s*\\cdot(?![A-Za-z])\s*/g, '$1');
 
