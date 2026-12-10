@@ -21,12 +21,12 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
 // and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261210c';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210c';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210c';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210c';
+import { OCR_CONFIG as C } from './config.js?v=20261210d';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210d';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210d';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210d';
 
-export const VERSION = '20261210c';
+export const VERSION = '20261210d';
 
 let worker = null;
 let state = 'idle';
@@ -70,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261210c', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261210d', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -212,6 +212,50 @@ function balanced(t) {
   return p === 0 && b === 0;
 }
 
+// the symbols of a reading, without spaces and braces: "a x + b" -> ["a","x","+","b"]
+function symbols(latex) {
+  return (String(latex).match(/\\[A-Za-z]+|[^\s{}]/g) || []);
+}
+// every symbol of `small` appears in `big`, in the same order (big = small with symbols added)
+function inside(small, big) {
+  let j = 0;
+  for (const s of big) if (j < small.length && s === small[j]) j++;
+  return j === small.length;
+}
+
+/**
+ * One part of a fraction (numerator or denominator), read on its own and checked against the reading of
+ * the whole picture. In a small photo the model sometimes skips a symbol ("ax+b" -> "a+b"): it drops,
+ * it rarely invents. So when two readings differ only by symbols that one of them left out, the fuller
+ * one is right. When they differ otherwise, the part is read once more at another size and the
+ * majority wins (the part's own reading when all three differ).
+ * @returns {{ latex: string|null, ms: number }}
+ */
+async function readPart(canvas, wholeTex) {
+  const first = await runModel(canvas);
+  let ms = first.ms || 0;
+  const fix = (raw) => { const t = partLatex(raw); return t ? fixLetters(canvas, t).latex : null; };
+  const own = fix(first.latex), other = wholeTex ? partLatex(wholeTex) : null;
+  if (!own || !other) return { latex: own || other, ms };
+  const A = symbols(own), B = symbols(other);
+  if (A.join(' ') === B.join(' ')) return { latex: own, ms };
+  if (inside(A, B)) return { latex: other, ms };
+  if (inside(B, A)) return { latex: own, ms };
+  // a third reading, of the same part at 1.5× the size
+  const big = document.createElement('canvas');
+  big.width = Math.round(canvas.width * 1.5); big.height = Math.round(canvas.height * 1.5);
+  const g = big.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(canvas, 0, 0, big.width, big.height);
+  const again = await runModel(big);
+  ms += again.ms || 0;
+  const third = fix(again.latex);
+  if (!third) return { latex: own, ms };
+  const C = symbols(third);
+  if (C.join(' ') === B.join(' ') || inside(A, C) && inside(B, C)) return { latex: third === other ? other : third, ms };
+  return { latex: own, ms };
+}
+
 /**
  * In a big fraction (ax²+bx+c over ax²+dx+e) the model tends to copy the numerator into the denominator,
  * and in a small photo it may break the whole formula ("f^{\\frac{\\alpha}{2}} = \\frac{1}{3} a + b").
@@ -229,14 +273,9 @@ async function readFractionParts(canvas, latex, validate) {
   const eq = base.indexOf('=');
   if (!whole && (parts.rightInk || eq < 0)) return null;
   try {
-    const top = await runModel(parts.top);
-    const bottom = await runModel(parts.bottom);
-    let t = partLatex(top.latex), b = partLatex(bottom.latex);
-    // b/d and e/c by their shape in the picture (the model mixes them up in handwriting)
-    if (t) t = fixLetters(parts.top, t).latex;
-    if (b) b = fixLetters(parts.bottom, b).latex;
-    t = t || (whole && partLatex(whole.top));
-    b = b || (whole && partLatex(whole.bottom));
+    const top = await readPart(parts.top, whole && whole.top);
+    const bottom = await readPart(parts.bottom, whole && whole.bottom);
+    const t = top.latex, b = bottom.latex;
     if (!t || !b) return null;
     const frac = `\\frac { ${t} } { ${b} }`;
     let joined;
