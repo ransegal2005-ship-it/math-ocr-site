@@ -367,7 +367,10 @@ function dropEdgeClutter(mask, w, h) {
   const { lab, sizes, heights } = pieces(mask, w, h);
   if (!sizes.length) return;
   const big = Math.max(40, Math.max(...sizes) / 8);
-  const letterH = Math.max(12, median(heights.filter((_, k) => sizes[k] >= big)) || 0);
+  // height of a letter: the pieces bigger than specks and not taller than half the picture
+  // (a tall strip of cloth or the edge of the paper is not a letter)
+  const speck = Math.max(20, strokeWidth(mask, w, h) ** 2 * 4);
+  const letterH = Math.max(12, median(heights.filter((ht, k) => sizes[k] >= speck && ht < h * 0.5)) || 0);
   for (const horizontal of [true, false]) {           // true: left / right strips (columns)
     const len = horizontal ? w : h, across = horizontal ? h : w;
     const ext = new Map();                                            // extent of each piece across the strip
