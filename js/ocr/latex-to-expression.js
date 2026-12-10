@@ -115,6 +115,10 @@ export function stackToFrac(latex) {
  *                    z next to digits or x, or as an exponent -> 2     ("zx" -> "2x", "x^{z}" -> "x^{2}")
  *                    s next to digits, or as an exponent -> 5          ("3s2" -> "352", "x^{s}" -> "x^{5}")
  *                    b between digits -> 6                             ("1b" stays, "1b2" -> "162")
+ *                    × where no sign can stand -> x                   ("a\times+b" -> "ax+b")
+ *                    x read small and low as a subscript -> x         ("a_{X}+b" -> "ax+b")
+ *                    a lone t (or X) in a function of x -> x          ("at+b" -> "ax+b"; "f(t)=t+1" stays)
+ *   parameter order: a, b, c, d, e in reading order decide a b/d or c/e  (fixParameterOrder below)
  * b/d and c/e as parameters cannot be decided from the text alone: the picture decides them
  * (letter-check in preprocess.js), and the person confirms them on the screen before plotting.
  */
@@ -209,8 +213,19 @@ export function fixParameterOrder(latex) {
     const trial = letters.slice(); trial[i] = to;
     if (increasing(trial)) { if (fix) return s; fix = { at: params[i].at, to }; }   // two ways: unsure, leave it
   }
-  if (!fix) return s;
-  return s.slice(0, fix.at) + fix.to + s.slice(fix.at + 1);
+  if (fix) return s.slice(0, fix.at) + fix.to + s.slice(fix.at + 1);
+  // both look-alikes there once each, in the wrong order (a d c b e): exchange them
+  for (const [p, q] of [['b', 'd'], ['c', 'e']]) {
+    const ip = letters.indexOf(p), iq = letters.indexOf(q);
+    if (ip < 0 || iq < 0 || letters.lastIndexOf(p) !== ip || letters.lastIndexOf(q) !== iq) continue;
+    const trial = letters.slice(); trial[ip] = q; trial[iq] = p;
+    if (!increasing(trial)) continue;
+    const a = params[ip].at, b = params[iq].at;
+    let out = s.split('');
+    out[a] = q; out[b] = p;
+    return out.join('');
+  }
+  return s;
 }
 
 /**
