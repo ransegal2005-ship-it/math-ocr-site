@@ -6,6 +6,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>מחשבון גרפי – שרטוט פונקציות</title>
 <meta name="description" content="מחשבון גרפי אינטראקטיבי: שרטוט פונקציות עם פרמטרים וסליידרים, נקודות קיצון, חיתוכים וזיהוי פונקציה מתמונה.">
+<!-- installable app (PWA): manifest, icons, colours of the system bars -->
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14181f" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="מחשבון גרפי">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -72,6 +82,14 @@
     color:#b42b2b;font-size:14px;font-weight:500;transition:background .12s, border-color .12s, transform .05s;
   }
   .btn-clear:hover{background:#ffe9e9;border-color:#e6a9a9}
+  .btn-install{
+    margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:5px;
+    height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--accent-soft, #eef2ff);
+    color:var(--accent);font:inherit;font-size:14px;font-weight:500;cursor:pointer;
+  }
+  .btn-install[hidden]{display:none}
+  .btn-install:not([hidden]) + .btn-clear{margin-inline-start:0}
+  .btn-install:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .btn-clear:active{transform:translateY(1px)}
   .btn-clear:focus-visible{outline:2px solid #e06666;outline-offset:2px}
   .clear-confirm{
@@ -476,6 +494,7 @@
   .help-pop h3{margin:0 0 8px;font-size:13.5px;font-weight:600;color:var(--ink)}
   .help-pop ul{margin:0;padding:0;list-style:none;display:grid;gap:7px}
   .help-pop li{display:flex;gap:9px;align-items:flex-start}
+  .help-pop li[hidden]{display:none}
   .help-pop li b{flex:none;min-width:58px;font-weight:500;color:var(--ink)}
   .help-pop .only-touch{display:none}
   @media (hover:none) and (pointer:coarse){ .help-pop .only-touch{display:flex} .help-pop .only-mouse{display:none} }
@@ -598,6 +617,11 @@
         <h1>מחשבון גרפי</h1>
         <p>פונקציות, פרמטרים, נקודות קיצון וזיהוי מתמונה</p>
       </div>
+      <!-- shown only when the browser offers installing the site as an app (PWA) -->
+      <button type="button" class="btn-install" id="btnInstall" title="התקנת המחשבון כאפליקציה במכשיר (עובד גם בלי אינטרנט)" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        התקנה
+      </button>
       <button type="button" class="btn-clear" id="btnClear" title="מחיקת כל הפונקציות והסליידרים והתחלה מחדש">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         ניקוי
@@ -759,6 +783,7 @@
           <li><b>איפוס</b><span>כפתור הבית מחזיר לתצוגה ההתחלתית</span></li>
           <li class="only-mouse"><b>מסך מלא</b><span>החץ בגבול הסרגל מקפל אותו. גרירת הגבול משנה את הרוחב (לחיצה כפולה מחזירה לרגיל)</span></li>
           <li class="only-touch"><b>מסך מלא</b><span>החץ בתחתית הגרף מסתיר את הרשימה. גרירת הפס שמתחתיו משנה את גובה הגרף</span></li>
+          <li id="iosInstallTip" hidden><b>התקנה</b><span>באייפון ובאייפד: כפתור השיתוף <span dir="ltr">⬆︎</span> ואז "הוספה למסך הבית". המחשבון ייפתח כאפליקציה ויעבוד גם בלי אינטרנט</span></li>
         </ul>
       </div>
     </div>
@@ -2618,7 +2643,7 @@
         if (p.total) setEngineUI('loading', `${ENGINE_TEXT.loading} ${p.percent}%`);
         if (onProgress) onProgress(p);
       });
-      setEngineUI('ready', ocr.engine ? `מנוע הזיהוי מוכן ✓ (${ocr.engine.label}, על המכשיר שלכם)` : '');
+      setEngineUI('ready', ocr.engine ? `מנוע הזיהוי מוכן ✓ · ${ocr.engine.label} · רץ על המכשיר שלכם` : '');
       return ocr;
     } catch (err) {
       setEngineUI('error');
@@ -3099,6 +3124,50 @@
   }
   syncParams();
   render();
+})();
+</script>
+<script>
+/* =========================================================
+   Installable app (PWA): service worker (offline) + "התקנה" button
+   ========================================================= */
+(() => {
+  // offline: the page, our files and the pinned CDN files are kept by ./sw.js (not on file://)
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => console.warn('[PWA] service worker:', err));
+      // hand the service worker everything this page loaded, so the next start works offline
+      navigator.serviceWorker.ready.then((reg) => {
+        const urls = performance.getEntriesByType('resource').map(e => e.name)
+          .filter(u => /^https?:/.test(u) && !/huggingface\.co|\.onnx|\.wasm/.test(u));
+        urls.push(location.href.split('#')[0]);
+        if (reg.active) reg.active.postMessage({ type: 'cache-urls', urls });
+      }).catch(() => {});
+    });
+  }
+
+  const btn = document.getElementById('btnInstall');
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let offer = null;                                      // the browser's install prompt, kept for the button
+
+  // Chrome / Edge / Android: the browser says the site can be installed -> show the button
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    offer = e;
+    btn.hidden = false;
+  });
+  btn.addEventListener('click', async () => {
+    if (!offer) return;
+    btn.hidden = true;
+    offer.prompt();
+    try { await offer.userChoice; } catch (_) { /* dismissed */ }
+    offer = null;
+  });
+  window.addEventListener('appinstalled', () => { btn.hidden = true; offer = null; });
+
+  // iPhone / iPad Safari has no install prompt: explain "Add to Home Screen" in the help tips
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const tip = document.getElementById('iosInstallTip');
+  if (tip && ios && !standalone) tip.hidden = false;
 })();
 </script>
 </body>
