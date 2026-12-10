@@ -37,6 +37,7 @@ export function cleanModelLatex(raw) {
 
   s = s.replace(/\\operatorname\*/g, '\\operatorname');
 
+  s = fixHeader(s);
   s = fixLookalikes(s);
 
   // frequent misreads in a function of x
@@ -47,6 +48,34 @@ export function cleanModelLatex(raw) {
   // trailing punctuation / spacing commands: "x+1." , "x+1,\quad"
   s = s.replace(/(?:\\[,;:!]|\\q?quad|[.,;:])+$/g, '');
   return s.trim();
+}
+
+/**
+ * The name of the function on the left of "=" is small and often read as junk: "f^{\\frac{\\otimes}{2}}",
+ * "f_{\\Delta}", "f(\\times)". It does not change the graph, so a left side that starts with f, g, h or y
+ * (and is short) becomes plain "f(x)" / "y". Works on the model's spaced LaTeX and on joined LaTeX.
+ *   "f ^ { \\frac { \\alpha } { 2 } } = \\frac { 1 } { 3 }" -> "f(x)= \\frac { 1 } { 3 }"
+ */
+export function fixHeader(latex) {
+  const s = String(latex);
+  // the first "=" outside braces
+  let depth = 0, eq = -1;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}') depth--;
+    else if (s[i] === '=' && depth === 0) { eq = i; break; }
+  }
+  if (eq < 0) return s;
+  const lhs = s.slice(0, eq).trim();
+  const m = /^(?:\\mathrm\s*\{\s*)?([fghyFY])(?![A-Za-z])/.exec(lhs);
+  if (!m || lhs.length > 60) return s;
+  const name = m[1].toLowerCase();
+  const head = name === 'y' ? 'y' : `${name}(x)`;
+  // already plain ("f(x)", "f ( x )", "y"): leave it
+  if (lhs.replace(/\s+/g, '') === head) return s;
+  // "f(t)" / "g(a)": a real other variable name, keep it
+  if (/^[fgh]\(\s*[a-wyzA-WYZ]\s*\)$/.test(lhs.replace(/\s+/g, ''))) return s;
+  return `${head}=${s.slice(eq + 1)}`;
 }
 
 /**
@@ -107,13 +136,20 @@ export function fixLookalikes(latex) {
   // "b(x) =" (or any other single letter) at the start: the name of the function is f
   s = s.replace(/^((?:\\mathrm\{)?)\s*(?![fghy])[A-Za-z]\s*\(\s*x\s*\)\s*=/, '$1f(x)=');
 
+  // x written small and low, read as a subscript ("a_{X}+b" would lose its x: subscripts are dropped)
+  s = s.replace(/_\{?\s*(?:x|X|\\times|\\chi)\s*\}?/g, 'x');
+  // a capital X in a function of x is that x (not inside a \command)
+  s = s.replace(/(?<![\\A-Za-z])X(?![A-Za-z])/g, 'x');
+  // a dot where nothing is multiplied yet (start, after "=", "{" or "("): a speck, not a sign ("\cdot ax+b")
+  s = s.replace(/^\s*(?:\\cdot(?![A-Za-z])|\.)\s*/, '').replace(/([=({])\s*\\cdot(?![A-Za-z])\s*/g, '$1');
+
   // × (or ·) written for x
   // - before ^, or with no x anywhere in the formula
-  // - where a multiplication sign cannot stand: right after "(", "=", "+", "-" or "{", or right before
+  // - (× only) where a multiplication sign cannot stand: right after "(", "=", "+", "-" or "{", or right before
   //   "+", "-", "=", ")", "}" or the end ("ax+b" read as "a\times+b" would lose its x: a*+b -> a+b)
   s = s.replace(/\\(?:times|cdot)(?=\s*\^)/g, 'x');
-  s = s.replace(/(^|[(=+\-{])\s*\\(?:times|cdot)(?![A-Za-z])/g, '$1x');
-  s = s.replace(/\\(?:times|cdot)(?![A-Za-z])\s*(?=[+\-=)}\]]|$)/g, 'x');
+  s = s.replace(/([(=+\-{])\s*\\times(?![A-Za-z])/g, '$1x');
+  s = s.replace(/\\times(?![A-Za-z])\s*(?=[+\-=)}\]]|$)/g, 'x');
   const hasX = /x/.test(s.replace(/\\[A-Za-z]+/g, ' '));
   if (!hasX) s = s.replace(/\\times/g, 'x');
 
