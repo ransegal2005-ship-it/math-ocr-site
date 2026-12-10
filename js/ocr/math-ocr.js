@@ -21,12 +21,12 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below,
 // and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261210e';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210e';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210e';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210e';
+import { OCR_CONFIG as C } from './config.js?v=20261210f';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261210f';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261210f';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261210f';
 
-export const VERSION = '20261210e';
+export const VERSION = '20261210f';
 
 let worker = null;
 let state = 'idle';
@@ -70,7 +70,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261210e', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261210f', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -237,7 +237,7 @@ async function readPart(canvas, wholeTex) {
   const first = await runModel(canvas);
   let ms = first.ms || 0;
   const fix = (raw) => { const t = partLatex(raw); return t ? fixLetters(canvas, t).latex : null; };
-  const own = fix(first.latex), other = wholeTex ? partLatex(wholeTex) : null;
+  const own = fix(first.latex), other = wholeTex ? fix(wholeTex) : null;   // same shape checks on both
   if (!own || !other) return { latex: own || other, ms };
   const A = symbols(own), B = symbols(other);
   if (A.join(' ') === B.join(' ')) return { latex: own, ms };
