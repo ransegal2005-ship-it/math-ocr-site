@@ -27,13 +27,13 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below (and in
 // ocr-worker.js), and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261211a';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261211a';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261211a';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261211a';
-import { recognizeRemote } from './remote-engine.js?v=20261211a';
+import { OCR_CONFIG as C } from './config.js?v=20261211b';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261211b';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261211b';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261211b';
+import { recognizeRemote } from './remote-engine.js?v=20261211b';
 
-export const VERSION = '20261211a';
+export const VERSION = '20261211b';
 
 const STORE_KEY = 'mathocr.engine';         // 'auto' | an engine name (chosen by the user)
 const FALLBACK_KEY = 'mathocr.fallback';    // an engine that could not run on this device (memory / browser)
@@ -102,7 +102,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261211a', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261211b', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -408,14 +408,58 @@ export async function recognize(source, opts = {}) {
   await load(opts.onProgress);
   for (;;) {
     const name = currentEngine();
+    let r;
     try {
-      const r = await readOnDevice(source, first, opts);
-      return { ...r, engine: C.engines[name].label };
+      r = { ...(await readOnDevice(source, first, opts)), engine: C.engines[name].label };
     } catch (e) {
       const engineFailure = !e.userFacing || e.kind === 'engine' || e.kind === 'device' || e.kind === 'timeout';
-      if (!engineFailure || !nextEngine(name)) throw e;
-      try { if (!(await fallBack(name, e))) throw e; } catch (_) { throw e; }
+      if (engineFailure && nextEngine(name)) {
+        try { if (!(await fallBack(name, e))) throw e; } catch (_) { throw e; }
+        continue;
+      }
+      // the picture gave no plottable function: a second opinion from the other engine, if there is one
+      const second = await secondOpinion(name, source, first, opts);
+      if (second) return second;
+      throw e;
     }
+    // a reading that looks wrong (a capital letter where a function has none: "V(x+4)" for √(x+4)):
+    // ask the other engine, and keep its answer only if it looks right
+    if (suspicious(r.plain)) {
+      const second = await secondOpinion(name, source, first, opts);
+      if (second && !suspicious(second.plain)) return second;
+    }
+    return r;
+  }
+}
+
+/**
+ * A capital letter in the expression: school functions almost never have one (TexTeller writes √ as "V",
+ * 4 as "A"). The amplitude in "A sin x" / "A cos x" is the exception.
+ */
+function suspicious(plain) {
+  const t = String(plain || '').replace(/\bA\s*\*?\s*(?:sin|cos|tan)\b/g, '');
+  return /[A-Z]/.test(t);
+}
+
+/**
+ * Reads the same picture with the next engine (only when the first one is the device's main engine,
+ * never in a loop). It costs that engine's first download, so it runs only for a doubtful reading.
+ * @returns {Promise<object|null>} the result, or null when it fails too
+ */
+async function secondOpinion(name, source, first, opts) {
+  const other = nextEngine(name);
+  if (!other || C.engines[name].secondOpinion === false) return null;
+  const was = active;
+  try {
+    await loadEngine(other);
+    active = other;
+    const r = await readOnDevice(source, first, opts);
+    return { ...r, engine: C.engines[other].label, secondOpinion: true };
+  } catch (e) {
+    console.warn(`[MathOCR] second opinion (${C.engines[other].label}) failed:`, e.details || e.message);
+    return null;
+  } finally {
+    active = was;                        // the main engine stays the main engine
   }
 }
 
