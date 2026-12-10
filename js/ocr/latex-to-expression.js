@@ -19,7 +19,7 @@
  */
 export function cleanModelLatex(raw) {
   let s = String(raw == null ? '' : raw).trim();
-  s = s.replace(/^\$+|\$+$/g, '').replace(/^\\\[|\\\]$/g, '').replace(/^\\\(|\\\)$/g, '').trim();
+  s = s.replace(/^\$+|\$+$/g, '').replace(/^(?:\\\[\s*)+|(?:\s*\\\])+$/g, '').replace(/^\\\(|\\\)$/g, '').trim();   // TexTeller: "\[ … \]" 
 
   // a fraction written as a small table ("\begin{tabular}{c} a x + b \\ \hline x ^ 2 - 1 \end{tabular}") -> \frac
   s = stackToFrac(s);

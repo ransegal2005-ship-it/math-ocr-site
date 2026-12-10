@@ -117,6 +117,7 @@
   .ocr-engine.error .dot{background:#c74440}
   .ocr-engine .link{background:none;border:0;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}
   .ocr-engine .link[hidden]{display:none}
+  .ocr-engine-sel{margin-inline-start:auto;font:inherit;color:var(--ink-2);background:transparent;border:1px solid var(--line);border-radius:6px;padding:1px 4px;cursor:pointer}
   @keyframes pulse{50%{opacity:.35}}
   .ocr-progress{height:4px;border-radius:2px;background:var(--line-2);overflow:hidden;margin-top:6px}
   .ocr-progress[hidden]{display:none}
@@ -634,7 +635,12 @@
         <p class="ocr-engine" id="ocrEngine">
           <span class="dot" aria-hidden="true"></span>
           <span id="ocrEngineText">הזיהוי רץ על המכשיר שלכם, בלי שרת.</span>
-          <button type="button" class="link" id="ocrPreload" hidden>הורדה מראש (כ-150MB)</button>
+          <button type="button" class="link" id="ocrPreload" hidden>הורדה מראש</button>
+          <!-- accurate (TexTeller, default) or light (Pix2Text: a third of the download, for phones / mobile data) -->
+          <select id="ocrEngineSel" class="ocr-engine-sel" aria-label="מנוע הזיהוי">
+            <option value="auto">מנוע מדויק</option>
+            <option value="pix2text">מנוע קל</option>
+          </select>
         </p>
         <div class="ocr-status" id="ocrStatus" role="status" aria-live="polite">
           <img id="ocrThumb" alt="">
@@ -796,7 +802,7 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js?v=20261210h"></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261211a"></script>
 <script>
 (() => {
   'use strict';
@@ -2555,7 +2561,7 @@
   }
 
   /* ---------- local engine: status line, preloading, progress ---------- */
-  const ocrEngine = $('ocrEngine'), ocrEngineText = $('ocrEngineText'), ocrPreload = $('ocrPreload');
+  const ocrEngine = $('ocrEngine'), ocrEngineText = $('ocrEngineText'), ocrPreload = $('ocrPreload'), ocrEngineSel = $('ocrEngineSel');
   const ocrProgress = $('ocrProgress'), ocrProgressBar = $('ocrProgressBar');
   const ENGINE_TEXT = {
     idle: 'הזיהוי רץ על המכשיר שלכם, בלי שרת. בשימוש הראשון יורד מנוע זיהוי.',
@@ -2573,13 +2579,15 @@
     ocrEngine.classList.toggle('error', mode === 'error' || mode === 'unsupported');
     ocrEngineText.textContent = text || ENGINE_TEXT[mode] || '';
     ocrPreload.hidden = !!versionMsg || !(mode === 'idle' || mode === 'error');
-    ocrPreload.textContent = mode === 'error' ? 'נסו שוב' : 'הורדה מראש (כ-150MB)';
+    ocrPreload.textContent = mode === 'error' ? 'נסו שוב' : `הורדה מראש (${engineMB()}MB)`;
   }
   const mb = (n) => `${Math.round(n / 1e6)}MB`;
+  // download size of the engine in use, for the "download in advance" link
+  const engineMB = () => (window.MathOCR && window.MathOCR.engine ? window.MathOCR.engine.approxDownloadMB : 320);
 
   // the module is a <script type="module">: it may arrive a moment after this script
   // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
-  const OCR_FILES_VERSION = '20261210h';
+  const OCR_FILES_VERSION = '20261211a';
 
   function getOcr() {
     const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {
@@ -2610,7 +2618,7 @@
         if (p.total) setEngineUI('loading', `${ENGINE_TEXT.loading} ${p.percent}%`);
         if (onProgress) onProgress(p);
       });
-      setEngineUI('ready');
+      setEngineUI('ready', ocr.engine ? `מנוע הזיהוי מוכן ✓ (${ocr.engine.label}, על המכשיר שלכם)` : '');
       return ocr;
     } catch (err) {
       setEngineUI('error');
@@ -2619,17 +2627,28 @@
   }
 
   // on page load: a cached engine costs no download -> warm it up quietly when the browser is idle
-  (async () => {
+  async function checkEngine() {
     try {
       const ocr = await getOcr();
       if (!ocr.isSupported()) { setEngineUI('unsupported'); return; }
+      if (ocr.setEngine) ocrEngineSel.value = ocr.engineChoice === 'pix2text' ? 'pix2text' : 'auto';
+      else ocrEngineSel.hidden = true;
       if (await ocr.isCached()) {
         setEngineUI('cached');
         const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
         idle(() => startEngine().catch(() => {}));
       } else setEngineUI('idle');
     } catch (_) { setEngineUI('error'); }
-  })();
+  }
+  checkEngine();
+
+  // the teacher picks the engine: accurate (default) or light; the choice stays on this device
+  ocrEngineSel.addEventListener('change', async () => {
+    const ocr = await getOcr().catch(() => null);
+    if (!ocr || !ocr.setEngine || ocrBusy) { if (ocr) ocrEngineSel.value = ocr.engineChoice === 'pix2text' ? 'pix2text' : 'auto'; return; }
+    ocr.setEngine(ocrEngineSel.value);
+    checkEngine();
+  });
 
   // "הורדה מראש": the teacher can download the engine before the lesson
   ocrPreload.addEventListener('click', () => { startEngine().catch((err) => toast(err.message || ENGINE_TEXT.error, true)); });
@@ -2916,7 +2935,8 @@
       // 5. show it for a check before plotting (the picture the model read stays next to it)
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       const cleanNote = result.photo ? ' · צללים ורקע נוקו' : '';
-      setOcrUI('done', 'זוהתה פונקציה – בדקו ואשרו', result.preview || payload.preview, `${what} · ${secs} שניות · זוהה על המכשיר${cleanNote}`);
+      const where = result.engine && /ענן/.test(result.engine) ? 'זוהה בענן' : `זוהה על המכשיר${result.engine ? ` (${result.engine})` : ''}`;
+      setOcrUI('done', 'זוהתה פונקציה – בדקו ואשרו', result.preview || payload.preview, `${what} · ${secs} שניות · ${where}${cleanNote}`);
       openReview(expr);
     } catch (err) {
       if (stale()) return;
