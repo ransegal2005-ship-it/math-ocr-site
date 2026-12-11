@@ -12,7 +12,7 @@
 //     when a revision is pinned, and offline that request would stop the engine from loading.
 // Raise VERSION when this file changes; old caches are deleted on activation.
 
-const VERSION = '20261211c';
+const VERSION = '20261211d';
 const APP = `app-${VERSION}`;
 const CDN = 'cdn-v1';                     // versioned URLs: kept across app versions
 const HF_META = 'hf-meta-v1';             // small model settings files (.json) from Hugging Face
