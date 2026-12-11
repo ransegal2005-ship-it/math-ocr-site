@@ -11,7 +11,7 @@
 // Use from the page:   window.Stats.event('photo-camera', 'צילום במצלמה')
 // Owner's own visits:  open the site once with #nostats at the end of the address (again to undo).
 
-const GOATCOUNTER_CODE = '';
+const GOATCOUNTER_CODE = 'math-graph';
 
 (() => {
   const endpoint = GOATCOUNTER_CODE ? `https://${GOATCOUNTER_CODE}.goatcounter.com/count` : '';
