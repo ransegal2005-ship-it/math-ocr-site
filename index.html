@@ -828,6 +828,7 @@
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
 <script type="module" src="./js/ocr/math-ocr.js?v=20261211b"></script>
+<script src="./js/analytics.js?v=20261211b" defer></script>
 <script>
 (() => {
   'use strict';
@@ -2528,7 +2529,7 @@
     $(id).addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
-      if (file) handleImage(file);
+      if (file) handleImage(file, id === 'fileCamera' ? 'camera' : 'upload');
     });
   }
 
@@ -2540,11 +2541,11 @@
   panel.addEventListener('drop', (e) => {
     ocrCard.classList.remove('drag');
     const file = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith('image/'));
-    if (file) { e.preventDefault(); handleImage(file); }
+    if (file) { e.preventDefault(); handleImage(file, 'drop'); }
   });
   document.addEventListener('paste', (e) => {
     const item = [...(e.clipboardData?.items || [])].find(it => it.kind === 'file' && it.type.startsWith('image/'));
-    if (item) { e.preventDefault(); handleImage(item.getAsFile()); }
+    if (item) { e.preventDefault(); handleImage(item.getAsFile(), 'paste'); }
   });
 
   /* ---------- the chosen area -> canvas for the recognizer ---------- */
@@ -2855,6 +2856,8 @@
     catch (e) { ocrEditErr.textContent = e.userFacing ? e.message : 'הביטוי אינו תקין'; return; }
     if (!norm) { ocrEditErr.textContent = 'השדה ריק'; return; }
     const expr = ocrEdit.value.trim();
+    if (expr === recognizedExpr.trim()) stat('plot-as-recognized', 'שורטט בלי תיקון');
+    else stat('plot-after-fix', 'שורטט אחרי תיקון של המשתמש');
     let fn = state.fns.find(f => !f.expr.trim());
     if (fn) setExprOnRow(fn, expr); else fn = addFunction(expr);
     if (!fn.visible) { fn.visible = true; fn.el.classList.remove('hidden'); }
@@ -2898,10 +2901,16 @@
     return e;
   }
 
-  async function handleImage(file) {
+  // anonymous usage counts (js/analytics.js): names of events only, never the picture or the formula
+  const stat = (name, title) => { try { window.Stats && window.Stats.event(name, title); } catch (_) { /* never break the app */ } };
+  const PHOTO_SOURCE = { camera: 'צילום במצלמה', upload: 'העלאת תמונה מהגלריה', drop: 'גרירת תמונה', paste: 'הדבקת תמונה' };
+  let recognizedExpr = '';                     // what the recognizer gave, to count whether the user had to fix it
+
+  async function handleImage(file, source) {
     if (ocrBusy) { toast('כבר מזהה תמונה – רגע אחד…'); return; }
     if (file.type && !file.type.startsWith('image/')) { toast('יש לבחור קובץ תמונה', true); return; }
     ocrBusy = true;
+    stat(`photo-${source || 'upload'}`, PHOTO_SOURCE[source] || PHOTO_SOURCE.upload);
     closeReview();                                            // a new picture replaces the one waiting for a check
     const gen = ++ocrGen;
     const stale = () => gen !== ocrGen;
@@ -2913,7 +2922,7 @@
       if (!im) throw errorWith('הדפדפן לא הצליח לפתוח את התמונה. נסו לצלם שוב או לשמור אותה כ-JPG / PNG.', file.type || 'unknown type');
       const choice = await openCropper(im);
       if (stale()) return;
-      if (choice === 'cancel') { setOcrUI('idle'); return; }
+      if (choice === 'cancel') { setOcrUI('idle'); stat('photo-cancelled', 'ביטול בחירת האזור'); return; }
       payload = cropToCanvas(im, choice);
       if (stale()) return;
 
@@ -2962,9 +2971,12 @@
       const cleanNote = result.photo ? ' · צללים ורקע נוקו' : '';
       const where = result.engine && /ענן/.test(result.engine) ? 'זוהה בענן' : `זוהה על המכשיר${result.engine ? ` (${result.engine})` : ''}`;
       setOcrUI('done', 'זוהתה פונקציה – בדקו ואשרו', result.preview || payload.preview, `${what} · ${secs} שניות · ${where}${cleanNote}`);
+      recognizedExpr = expr;
+      stat('ocr-success', 'זיהוי הצליח');
       openReview(expr);
     } catch (err) {
       if (stale()) return;
+      stat('ocr-failed', 'זיהוי נכשל');
       // keep the exact reason on screen (until the next attempt) so it can be read / reported
       setOcrUI('error', err.message || 'הזיהוי נכשל', err.preview || (payload && payload.preview), err.details || '');
       toast(err.message || 'הזיהוי נכשל', true);
@@ -3158,11 +3170,15 @@
   btn.addEventListener('click', async () => {
     if (!offer) return;
     btn.hidden = true;
+    if (window.Stats) window.Stats.event('install-button', 'לחיצה על כפתור ההתקנה');
     offer.prompt();
     try { await offer.userChoice; } catch (_) { /* dismissed */ }
     offer = null;
   });
-  window.addEventListener('appinstalled', () => { btn.hidden = true; offer = null; });
+  window.addEventListener('appinstalled', () => {
+    btn.hidden = true; offer = null;
+    if (window.Stats) window.Stats.event('app-installed', 'האתר הותקן כאפליקציה');
+  });
 
   // iPhone / iPad Safari has no install prompt: explain "Add to Home Screen" in the help tips
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
