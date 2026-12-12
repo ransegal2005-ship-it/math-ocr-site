@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- admin/icons/icon-full.svg: full-bleed version (Apple and maskable icons) of the private admin panel's own icon (bar chart on a warm tile),
+       deliberately unlike the calculator's dark tile with a curve -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9a4d"/>
+      <stop offset="1" stop-color="#e8590c"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#g)"/>
+  <path d="M112 400h288" stroke="#ffffff" stroke-opacity="0.55" stroke-width="20" stroke-linecap="round"/>
+  <rect x="132" y="272" width="60" height="104" rx="18" fill="#ffffff"/>
+  <rect x="226" y="200" width="60" height="176" rx="18" fill="#ffffff"/>
+  <rect x="320" y="128" width="60" height="248" rx="18" fill="#ffffff"/>
+</svg>
