@@ -2,7 +2,7 @@
 // הפאנל הפרטי: מנעול במפתח, משיכת נתונים מ-GoatCounter, ציור, ורענון אוטומטי עם התראה על פעילות חדשה.
 //
 // Request budget (GoatCounter allows 500 an hour): the hits list every 30 s = 120/h,
-// the 3 breakdowns and the 30-day list every 5 min = 48/h, and nothing at all while the tab is hidden.
+// the 3 breakdowns and the 30-day list every 5 min = 48/h (requests leave one at a time, see api.js), and nothing at all while the tab is hidden.
 
 import { createApi, ApiError, SITE_CODE } from './api.js';
 import { createDemoApi } from './demo.js';
@@ -292,21 +292,29 @@ async function refresh({ slow = false } = {}) {
     renderMain();
     diffActivity((todayHits || hits).hits || []);
 
+    let partial = '';
     if (slow || Date.now() - state.lastSlow > SLOW_MS) {
-      state.lastSlow = Date.now();
-      const opt = [start, end];
-      const [sizes, systems, refs, hits30] = await Promise.all([
-        state.api.breakdown('sizes', ...opt),
-        state.api.breakdown('systems', ...opt),
-        state.api.breakdown('toprefs', ...opt),
-        state.range === '30d' ? hits : state.api.hits(...Object.values(rangeDates('30d'))),
-      ]);
-      renderSlow(sizes, systems, refs);
-      state.hits30 = hits30.hits || [];
-      renderHours(state.hits30);
+      // the breakdowns are extras: if they fail, the main numbers stay and they are retried next time
+      try {
+        const opt = [start, end];
+        const [sizes, systems, refs, hits30] = await Promise.all([
+          state.api.breakdown('sizes', ...opt),
+          state.api.breakdown('systems', ...opt),
+          state.api.breakdown('toprefs', ...opt),
+          state.range === '30d' ? hits : state.api.hits(...Object.values(rangeDates('30d'))),
+        ]);
+        renderSlow(sizes, systems, refs);
+        state.hits30 = hits30.hits || [];
+        renderHours(state.hits30);
+        state.lastSlow = Date.now();
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err;
+        state.lastSlow = 0;
+        partial = ' · חלק מהגרפים ייטענו בעדכון הבא';
+      }
     }
     $('status').dataset.state = 'live';
-    $('status-text').textContent = `מעודכן · ${timeFmt.format(new Date())}`;
+    $('status-text').textContent = `מעודכן · ${timeFmt.format(new Date())}${partial}`;
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
       forgetToken();
