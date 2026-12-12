@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<!-- admin/index.html -->
+<!-- פאנל ניהול פרטי למחשבון הגרפי. נעול במפתח API של GoatCounter (קריאה בלבד) שנשמר רק במכשיר שלך.
+     הדף עצמו לא מכיל שום נתון: בלי המפתח רואים רק את מסך הכניסה.
+     נתוני דוגמה בלי מפתח: admin/?demo -->
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<!-- the page may talk only to GoatCounter and load only its own files and the font -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://math-graph.goatcounter.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>פאנל ניהול – מחשבון גרפי</title>
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./css/admin.css">
+</head>
+<body data-view="loading">
+
+<!-- ===== lock screen ===== -->
+<main class="lock" id="lock" aria-labelledby="lock-title">
+  <form class="lock-card" id="lock-form" autocomplete="off">
+    <div class="lock-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="28" height="28"><path d="M7 10V7a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="4.5" y="10" width="15" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15.5" r="1.6" fill="currentColor"/></svg>
+    </div>
+    <h1 id="lock-title">פאנל ניהול פרטי</h1>
+    <p class="lock-sub">מה קורה במחשבון הגרפי: כמה נכנסו, כמה צילמו, כמה זוהו, ומתי.</p>
+
+    <label for="token" class="field-label">מפתח API של GoatCounter</label>
+    <input id="token" name="token" type="password" dir="ltr" spellcheck="false" autocapitalize="off" placeholder="הדבק כאן את המפתח" required>
+    <label class="check"><input type="checkbox" id="remember" checked> לזכור במכשיר הזה</label>
+
+    <p class="lock-error" id="lock-error" role="alert" hidden></p>
+    <button type="submit" class="btn primary" id="unlock-btn">כניסה לפאנל</button>
+
+    <details class="help">
+      <summary>איך יוצרים מפתח? (פעם אחת, דקה)</summary>
+      <ol>
+        <li>נכנסים ל-<a id="token-help-link" target="_blank" rel="noopener">הגדרות ה-API ב-GoatCounter</a> (User → API).</li>
+        <li>לוחצים על <b>New API token</b>, נותנים שם (למשל "פאנל"), ומסמנים <b>רק</b> את <b>Read statistics</b>.</li>
+        <li>מעתיקים את המפתח ומדביקים כאן.</li>
+      </ol>
+      <p>המפתח נשמר רק בדפדפן הזה ונשלח רק ל-GoatCounter. הוא יכול רק לקרוא סטטיסטיקה, לא לשנות או למחוק. אם הוא דלף, מוחקים אותו שם ויוצרים חדש.</p>
+    </details>
+    <a class="demo-link" href="?demo">לראות את הפאנל עם נתוני דוגמה</a>
+  </form>
+</main>
+
+<!-- ===== dashboard ===== -->
+<div class="dash" id="dash">
+  <header class="top">
+    <div class="top-title">
+      <h1>פאנל ניהול <span class="muted">· מחשבון גרפי</span></h1>
+      <span class="demo-badge" id="demo-badge" hidden>נתוני דוגמה</span>
+    </div>
+    <div class="status" id="status" data-state="loading" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span><span id="status-text">טוען…</span>
+    </div>
+    <div class="top-actions">
+      <div class="seg" role="group" aria-label="טווח זמן">
+        <button type="button" data-range="today" aria-pressed="true">היום</button>
+        <button type="button" data-range="7d" aria-pressed="false">7 ימים</button>
+        <button type="button" data-range="30d" aria-pressed="false">30 ימים</button>
+      </div>
+      <button type="button" class="btn ghost icon" id="refresh-btn" title="רענון עכשיו" aria-label="רענון עכשיו">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="btn ghost icon" id="notify-btn" aria-pressed="false" title="התראה בדפדפן על כל פעילות חדשה" aria-label="התראות">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" class="btn ghost" id="lock-btn" title="נעילה ומחיקת המפתח מהמכשיר">נעילה</button>
+    </div>
+  </header>
+
+  <section class="tiles" aria-label="מספרים עיקריים">
+    <article class="tile hero">
+      <h2>כניסות · <span data-range-label>היום</span></h2>
+      <div class="tile-value" id="k-entries">—</div>
+      <p class="tile-sub" id="k-entries-sub"></p>
+    </article>
+    <article class="tile">
+      <h2>צילמו או העלו תרגיל</h2>
+      <div class="tile-value" id="k-photos">—</div>
+      <p class="tile-sub" id="k-photos-sub"></p>
+    </article>
+    <article class="tile">
+      <h2>הצלחת זיהוי</h2>
+      <div class="tile-value" id="k-ocr">—</div>
+      <p class="tile-sub" id="k-ocr-sub"></p>
+    </article>
+    <article class="tile">
+      <h2>דיוק הזיהוי</h2>
+      <div class="tile-value" id="k-accuracy">—</div>
+      <p class="tile-sub" id="k-accuracy-sub"></p>
+    </article>
+    <article class="tile">
+      <h2>התקנות כאפליקציה</h2>
+      <div class="tile-value" id="k-installs">—</div>
+      <p class="tile-sub" id="k-installs-sub"></p>
+    </article>
+  </section>
+
+  <section class="grid">
+    <article class="card wide">
+      <header class="card-head"><h2 id="chart-entries-title">כניסות היום לפי שעה</h2></header>
+      <div class="chart" id="chart-entries"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>פעילות חיה</h2>
+        <span class="muted small">מאז שהפאנל נפתח</span>
+      </header>
+      <ul class="feed" id="feed" aria-live="polite"></ul>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>מסלול התלמיד · <span data-range-label>היום</span></h2>
+        <span class="muted small">איפה נושרים בדרך לגרף</span>
+      </header>
+      <div id="funnel"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>מתי משתמשים</h2>
+        <span class="muted small">כניסות לפי שעה, 30 ימים אחרונים</span>
+      </header>
+      <div class="chart" id="chart-hours"></div>
+      <p class="note" id="hours-note"></p>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><h2>מכשירים</h2></header>
+      <div id="devices"></div>
+      <h3 class="sub-head">מערכות הפעלה</h3>
+      <div id="systems"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head">
+        <h2>מאיפה הגיעו</h2>
+        <span class="muted small">האתר שהפנה</span>
+      </header>
+      <div id="refs"></div>
+    </article>
+
+    <article class="card wide">
+      <header class="card-head">
+        <h2>כל הפעולות · <span data-range-label>היום</span></h2>
+        <span class="muted small">הטבלה המלאה של המספרים שבפאנל</span>
+      </header>
+      <div class="table-wrap" id="events-table"></div>
+    </article>
+  </section>
+
+  <footer class="foot">
+    <p>המספרים הם <b>מבקרים</b>: אותו אדם שחוזר על פעולה באותו ביקור נספר פעם אחת. GoatCounter שומר נתונים בהשהיה של כ-10 שניות, והפאנל מתרענן כל 30 שניות (בלשונית מוסתרת, כל 2 דקות).
+      הכניסות שלך לא נספרות אם פתחת את האתר פעם אחת עם <code dir="ltr">#nostats</code>.</p>
+    <p>הנתונים מגיעים מ-<a id="site-link" target="_blank" rel="noopener"></a>. לא נשמרים שמות, תמונות, נוסחאות או כתובות IP.</p>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" hidden>
+  <span class="toast-dot" aria-hidden="true"></span>
+  <div>
+    <div class="toast-title" id="toast-title"></div>
+    <div class="toast-text" id="toast-text"></div>
+  </div>
+  <button type="button" class="toast-close" id="toast-close" aria-label="סגירה">×</button>
+</div>
+
+<script type="module" src="./js/dashboard.js"></script>
+</body>
+</html>

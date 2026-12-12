@@ -12,7 +12,7 @@
 //     when a revision is pinned, and offline that request would stop the engine from loading.
 // Raise VERSION when this file changes; old caches are deleted on activation.
 
-const VERSION = '20261211e';
+const VERSION = '20261212a';
 const APP = `app-${VERSION}`;
 const CDN = 'cdn-v1';                     // versioned URLs: kept across app versions
 const HF_META = 'hf-meta-v1';             // small model settings files (.json) from Hugging Face
@@ -78,6 +78,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // the private admin panel (admin/) is not part of the app: never cached, and never stored as the
+  // app's saved page (that would open the panel instead of the calculator offline)
+  if (url.origin === self.location.origin && url.pathname.includes('/admin/')) return;
 
   if (req.mode === 'navigate' && url.origin === self.location.origin) {
     event.respondWith(networkFirst(req));
