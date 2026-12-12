@@ -272,7 +272,7 @@ function toast(title, text) {
 
 function notify(text) {
   if (!prefs().notify || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try { new Notification('פעילות חדשה במחשבון הגרפי', { body: text, tag: 'site-activity', icon: '../icons/icon-192.png' }); } catch (_) { /* some browsers only allow it from a service worker */ }
+  try { new Notification('פעילות חדשה במחשבון הגרפי', { body: text, tag: 'site-activity', icon: './icons/icon-192.png' }); } catch (_) { /* some browsers only allow it from a service worker */ }
 }
 
 /* ---------- refresh loop ---------- */
