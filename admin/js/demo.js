@@ -114,3 +114,120 @@ export function createDemoApi() {
     },
   };
 }
+
+/* ---------- error alerts (the "התראות תקלה חיות" card) ---------- */
+// Same row shape as the Supabase table error_logs (supabase/error_logs.sql), and the same interface as
+// the Supabase source in errors-panel.js. Every ~25 s a made-up alert "arrives", so the entry animation,
+// the badge and the toast can be seen without a database.
+
+const UA = {
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  android: 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  chromebook: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+  ipad: 'Mozilla/5.0 (iPad; CPU OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+};
+const SITE = 'https://example.github.io/math-ocr-site/';
+const sid = () => Math.random().toString(36).slice(2, 12);
+
+const ERROR_SAMPLES = [
+  {
+    type: 'crash', stage: 'preprocess', message_he: 'הקוד קרס בזמן ניקוי התמונה: ניסה לקרוא נתון שלא קיים',
+    raw_message: "TypeError: Cannot read properties of undefined (reading 'length')",
+    stack: "TypeError: Cannot read properties of undefined (reading 'length')\n    at otsuThreshold (js/ocr/preprocess.js:412:23)\n    at binarize (js/ocr/preprocess.js:377:15)\n    at preprocess (js/ocr/preprocess.js:96:9)\n    at runModel (js/ocr/math-ocr.js:241:18)\n    at async recognize (js/ocr/math-ocr.js:402:20)",
+    file: 'js/ocr/preprocess.js', line: 412, col: 23, function_name: 'otsuThreshold', engine: 'texteller', user_agent: UA.iphone,
+  },
+  {
+    type: 'crash', stage: 'engine', message_he: 'הורדת מנוע הזיהוי נכשלה: אין חיבור לאינטרנט או שהחיבור נקטע',
+    raw_message: 'TypeError: Failed to fetch',
+    stack: 'TypeError: Failed to fetch\n    at load (js/ocr/ocr-worker.js:52:28)\n    at async onmessage (js/ocr/ocr-worker.js:140:7)',
+    file: 'js/ocr/ocr-worker.js', line: 52, col: 28, function_name: 'load', engine: 'texteller', user_agent: UA.android,
+  },
+  {
+    type: 'ocr_fail', stage: 'ocr', message_he: 'לא זוהתה נוסחה בתמונה',
+    raw_message: 'empty result from model', recognized_text: '', latex: '', engine: 'pix2text', user_agent: UA.chromebook,
+  },
+  {
+    type: 'ocr_corrected', stage: 'parse', message_he: 'המשתמש תיקן את הנוסחה שזוהתה לפני השרטוט',
+    recognized_text: 'y=cx^2', corrected_text: 'y=ex^2', latex: 'y=c x^{2}', engine: 'texteller', user_agent: UA.windows,
+  },
+  {
+    type: 'crash', stage: 'parse', message_he: 'המרת הנוסחה לביטוי נכשלה: סוגריים לא מאוזנים',
+    raw_message: "SyntaxError: Unexpected token ')' at position 7",
+    stack: "SyntaxError: Unexpected token ')' at position 7\n    at readGroup (js/ocr/latex-to-expression.js:188:11)\n    at latexToExpression (js/ocr/latex-to-expression.js:61:14)",
+    file: 'js/ocr/latex-to-expression.js', line: 188, col: 11, function_name: 'readGroup', latex: '\\frac{1}{x})+2', engine: 'pix2text', user_agent: UA.ipad,
+  },
+  {
+    type: 'ocr_fail', stage: 'image', message_he: 'התמונה גדולה מדי לפתיחה במכשיר הזה',
+    raw_message: 'EncodingError: The source image cannot be decoded.', user_agent: UA.iphone,
+  },
+  {
+    type: 'ocr_corrected', stage: 'parse', message_he: 'המשתמש תיקן את הנוסחה שזוהתה לפני השרטוט',
+    recognized_text: 'y=2x+l', corrected_text: 'y=2x+1', latex: 'y=2x+l', engine: 'texteller', user_agent: UA.android,
+  },
+  {
+    type: 'crash', stage: 'plot', message_he: 'שרטוט הגרף נעצר: חישוב אינסופי בנקודה קרובה לאפס',
+    raw_message: 'RangeError: Maximum call stack size exceeded',
+    stack: 'RangeError: Maximum call stack size exceeded\n    at refine (index.html:1184:17)\n    at refine (index.html:1191:9)\n    at refine (index.html:1191:9)',
+    file: 'index.html', line: 1184, col: 17, function_name: 'refine', user_agent: UA.windows,
+  },
+];
+
+export function createDemoErrors() {
+  let nextId = 1000;
+  const now = Date.now();
+  const ago = [2, 9, 38, 130, 300, 545, 1210, 2950];          // minutes
+  let rows = ERROR_SAMPLES.map((s, i) => row(s, now - ago[i] * 60_000, { resolved: i === 6 }));
+  // one old test row, as the owner would have after trying the test button
+  rows.push(row({ type: 'crash', stage: 'app', message_he: 'תקלת בדיקה מפאנל הניהול', user_agent: UA.windows }, now - 3 * 86_400_000, { is_test: true, resolved: true }));
+  rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  function row(s, at, extra = {}) {
+    return {
+      id: nextId++, created_at: new Date(at).toISOString(), stage: null, raw_message: null, stack: null, file: null, line: null, col: null,
+      function_name: null, recognized_text: null, corrected_text: null, latex: null, engine: null, app_version: '2026.12.1',
+      session_id: sid(), page_url: SITE, is_test: false, resolved: false, ...s, ...extra,
+    };
+  }
+
+  let listener = null;
+  let timer = 0;
+  const emit = (e) => listener?.onEvent(e);
+  const wait = (v) => new Promise((r) => setTimeout(() => r(v), 150));
+
+  return {
+    demo: true,
+    async session() { return { user: { email: 'demo@example.com' } }; },
+    async signIn() {}, async signOut() {},
+    async isAdmin() { return true; },
+    async list(limit) { return wait(rows.slice(0, limit).map((r) => ({ ...r }))); },
+    subscribe(handlers) {
+      listener = handlers;
+      setTimeout(() => handlers.onStatus('live'), 300);
+      let k = 0;
+      timer = setInterval(() => {
+        const s = ERROR_SAMPLES[[0, 3, 2, 1, 4][k++ % 5]];
+        const r = row(s, Date.now(), { session_id: sid() });
+        rows.unshift(r);
+        emit({ type: 'INSERT', row: { ...r } });
+      }, 25_000);
+      return () => { clearInterval(timer); listener = null; };
+    },
+    async setResolved(id, resolved) {
+      const r = rows.find((x) => x.id === id);
+      if (r) { r.resolved = resolved; setTimeout(() => emit({ type: 'UPDATE', row: { ...r } }), 200); }
+      return wait();
+    },
+    async remove(id) {
+      rows = rows.filter((x) => x.id !== id);
+      setTimeout(() => emit({ type: 'DELETE', old: { id } }), 200);
+      return wait();
+    },
+    async insertTest(fields) {
+      const r = row(fields, Date.now());
+      rows.unshift(r);
+      setTimeout(() => emit({ type: 'INSERT', row: { ...r } }), 400);   // like the round trip through Realtime
+      return wait();
+    },
+  };
+}

@@ -9,8 +9,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
-<!-- the page may talk only to GoatCounter and load only its own files and the font -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://math-graph.goatcounter.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- the page may talk only to GoatCounter and Supabase (error alerts: HTTPS + the Realtime websocket),
+     and load only its own files and the font -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://math-graph.goatcounter.com https://*.supabase.co wss://*.supabase.co; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>פאנל ניהול – מחשבון גרפי</title>
 <!-- its own name and icon, so in the Dock / home screen it is not mistaken for the calculator -->
 <link rel="manifest" href="./manifest.webmanifest">
@@ -114,6 +115,74 @@
   </section>
 
   <section class="grid">
+    <!-- live error alerts from Supabase (js/errors-panel.js); its own sign-in, separate from the GoatCounter key -->
+    <article class="card wide errors" id="errors" data-state="loading" aria-labelledby="errors-title">
+      <header class="card-head errors-head">
+        <div class="errors-title">
+          <h2 id="errors-title">התראות תקלה חיות</h2>
+          <span class="errors-new" id="errors-new" hidden></span>
+          <div class="live" id="errors-live" data-state="off" aria-live="polite">
+            <span class="dot" aria-hidden="true"></span><span id="errors-live-text">מנותק</span>
+          </div>
+        </div>
+        <div class="errors-actions">
+          <span class="muted small errors-who" id="errors-who" dir="ltr"></span>
+          <button type="button" class="btn small" id="errors-test" hidden title="שולח תקלה מסומנת &quot;בדיקה&quot;, כדי לראות שההתראה מגיעה בזמן אמת">שליחת תקלת בדיקה</button>
+          <button type="button" class="btn small ghost" id="errors-signout" hidden>יציאה</button>
+        </div>
+      </header>
+
+      <!-- not connected yet: js/errors/config.js is empty -->
+      <div class="errors-pane errors-setup" data-pane="off">
+        <p class="errors-lead"><b>מעקב התקלות עוד לא מחובר.</b> כשהוא יחובר, כל קריסה, זיהוי שנכשל או נוסחה שתוקנה ידנית באתר יופיעו כאן בתוך שנייה. הגדרה חד-פעמית, כ-10 דקות:</p>
+        <ol>
+          <li>פותחים פרויקט חינמי ב-<a href="https://supabase.com/dashboard" target="_blank" rel="noopener">Supabase</a>.</li>
+          <li>בפרויקט: <b>SQL Editor</b> ← <b>New query</b>, מדביקים את כל הקובץ <code dir="ltr">supabase/error_logs.sql</code> ולוחצים <b>Run</b>.</li>
+          <li>ב-<b>Project Settings</b> ← <b>API</b> מעתיקים את <b>Project URL</b> ואת המפתח <b>anon public</b> לשדות <code dir="ltr">url</code> ו-<code dir="ltr">anonKey</code> בקובץ <code dir="ltr">js/errors/config.js</code>. (אף פעם לא את המפתח service_role.)</li>
+          <li>ב-<b>Authentication</b> ← <b>Users</b> ← <b>Add user</b> יוצרים משתמש עם המייל והסיסמה שלך, ומריצים ב-SQL Editor את שורת ה-<code dir="ltr">insert</code> שבסוף הקובץ עם אותו מייל. עם המייל והסיסמה האלה נכנסים כאן.</li>
+        </ol>
+      </div>
+
+      <!-- sign-in to Supabase -->
+      <form class="errors-pane errors-signin" data-pane="signin" id="errors-signin" autocomplete="on">
+        <p class="errors-lead">כדי לראות את התקלות נכנסים עם משתמש המנהל של Supabase (לא מפתח GoatCounter).</p>
+        <div class="errors-fields">
+          <label>
+            <span class="field-label">מייל</span>
+            <input id="errors-email" type="email" dir="ltr" autocomplete="username" spellcheck="false" autocapitalize="off" required>
+          </label>
+          <label>
+            <span class="field-label">סיסמה</span>
+            <input id="errors-password" type="password" dir="ltr" autocomplete="current-password" required>
+          </label>
+          <button type="submit" class="btn primary" id="errors-signin-btn">כניסה</button>
+        </div>
+        <p class="errors-error" id="errors-signin-error" role="alert" hidden></p>
+      </form>
+
+      <!-- signed in, but not listed in error_log_admins -->
+      <div class="errors-pane" data-pane="denied">
+        <p class="errors-error" id="errors-denied-text"></p>
+        <p class="muted small">מוסיפים את המייל לרשימת המנהלים עם שורת ה-<code dir="ltr">insert</code> שבסוף <code dir="ltr">supabase/error_logs.sql</code>, יוצאים ונכנסים שוב.</p>
+      </div>
+
+      <!-- the alerts -->
+      <div class="errors-pane" data-pane="ready">
+        <div class="errors-tools">
+          <div class="seg" role="group" aria-label="סוג התקלה">
+            <button type="button" data-filter="all" aria-pressed="true">הכל</button>
+            <button type="button" data-filter="crash" aria-pressed="false">קריסות</button>
+            <button type="button" data-filter="ocr_fail" aria-pressed="false">זיהוי נכשל</button>
+            <button type="button" data-filter="ocr_corrected" aria-pressed="false">תוקן ידנית</button>
+          </div>
+          <label class="check"><input type="checkbox" id="errors-hide-resolved"> להסתיר מה שטופל</label>
+        </div>
+        <p class="errors-summary" id="errors-summary"></p>
+        <ul class="errors-list" id="errors-list" aria-live="polite"></ul>
+      </div>
+      <p class="errors-error" id="errors-msg" role="alert" hidden></p>
+    </article>
+
     <article class="card wide">
       <header class="card-head"><h2 id="chart-entries-title">כניסות היום לפי שעה</h2></header>
       <div class="chart" id="chart-entries"></div>
@@ -171,7 +240,8 @@
   <footer class="foot">
     <p>המספרים הם <b>מבקרים</b>: אותו אדם שחוזר על פעולה באותו ביקור נספר פעם אחת. GoatCounter שומר נתונים בהשהיה של כ-10 שניות, והפאנל מתרענן כל 30 שניות (בלשונית מוסתרת, כל 2 דקות).
       הכניסות שלך לא נספרות אם פתחת את האתר פעם אחת עם <code dir="ltr">#nostats</code>.</p>
-    <p>הנתונים מגיעים מ-<a id="site-link" target="_blank" rel="noopener"></a>. לא נשמרים שמות, תמונות, נוסחאות או כתובות IP.</p>
+    <p>הנתונים מגיעים מ-<a id="site-link" target="_blank" rel="noopener"></a>. ב-GoatCounter לא נשמרים שמות, תמונות, נוסחאות או כתובות IP.</p>
+    <p>יומן התקלות (Supabase) שומר את הנוסחה שזוהתה, את התיקון של המשתמש ופרטים טכניים (הודעת השגיאה, קובץ ושורה, סוג הדפדפן והמכשיר). הוא אף פעם לא שומר תמונות או שמות. תקלות ישנות מ-90 יום נמחקות.</p>
   </footer>
 </div>
 
@@ -184,6 +254,9 @@
   <button type="button" class="toast-close" id="toast-close" aria-label="סגירה">×</button>
 </div>
 
+<!-- error alerts: the shared connection settings and the vendored supabase-js (classic scripts, run before the module) -->
+<script src="../js/errors/config.js"></script>
+<script src="./vendor/supabase.js"></script>
 <script type="module" src="./js/dashboard.js"></script>
 </body>
 </html>
