@@ -8,7 +8,7 @@
 // Empty = off: errors are still written to the browser console, nothing is sent.
 
 self.ErrorLogConfig = {
-  url: '',
-  anonKey: '',
+  url: 'https://tpzqsyopzpnipxrxwnsn.supabase.co',
+  anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwenFzeW9wenBuaXB4cnh3bnNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyNTkzNDAsImV4cCI6MjExMjgzNTM0MH0.6zQ6T7FsXgfL_Yc9stOj95lSrIqaUzpxQYGVMDf5eIc',
   table: 'error_logs',
 };
