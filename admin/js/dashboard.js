@@ -7,6 +7,7 @@
 import { createApi, ApiError, SITE_CODE } from './api.js';
 import { createDemoApi } from './demo.js';
 import { timeBars, hbars, funnel, table, fmt } from './charts.js';
+import { initErrorsPanel } from './errors-panel.js';
 
 const LIVE_MS = 30_000;
 const SLOW_MS = 5 * 60_000;
@@ -87,6 +88,7 @@ function start_(api) {
   state.prevTodayByPath = null;
   document.body.dataset.view = 'dash';
   $('demo-badge').hidden = !api.demo;
+  errorsPanel.start();
   refresh({ slow: true });
   scheduleTimers();
 }
@@ -270,10 +272,13 @@ function toast(title, text) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
 }
 
-function notify(text) {
+function notify(text, title = 'פעילות חדשה במחשבון הגרפי', tag = 'site-activity') {
   if (!prefs().notify || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try { new Notification('פעילות חדשה במחשבון הגרפי', { body: text, tag: 'site-activity', icon: './icons/icon-192.png' }); } catch (_) { /* some browsers only allow it from a service worker */ }
+  try { new Notification(title, { body: text, tag, icon: './icons/icon-192.png' }); } catch (_) { /* some browsers only allow it from a service worker */ }
 }
+
+// the live error alerts card shares the toast and the browser notifications
+const errorsPanel = initErrorsPanel({ toast, notify, demo: DEMO });
 
 /* ---------- refresh loop ---------- */
 async function refresh({ slow = false } = {}) {
@@ -372,8 +377,9 @@ function wire() {
     }
   });
 
-  $('lock-btn').addEventListener('click', () => {
+  $('lock-btn').addEventListener('click', async () => {
     forgetToken();
+    await errorsPanel.lock();             // signs out of Supabase as well
     state.api = null;
     state.feed = [];
     if (DEMO) { location.href = location.pathname; return; }

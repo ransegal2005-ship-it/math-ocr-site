@@ -16,6 +16,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="מחשבון גרפי">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<!-- error log (Supabase): first of all scripts, so it also catches the errors of the ones below.
+     config.js = the Supabase address and public key (empty = console only) -->
+<script src="./js/errors/config.js?v=20261214a"></script>
+<script src="./js/errors/translate-he.js?v=20261214a"></script>
+<script src="./js/errors/error-logger.js?v=20261214a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -827,8 +832,8 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js?v=20261211b"></script>
-<script src="./js/analytics.js?v=20261211b" defer></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261214a"></script>
+<script src="./js/analytics.js?v=20261214a" defer></script>
 <script>
 (() => {
   'use strict';
@@ -2613,7 +2618,7 @@
 
   // the module is a <script type="module">: it may arrive a moment after this script
   // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
-  const OCR_FILES_VERSION = '20261211b';
+  const OCR_FILES_VERSION = '20261214a';
 
   function getOcr() {
     const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {
@@ -2866,6 +2871,17 @@
     setOcrUI('idle');
     fn.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     const params = fn.params.map(glyph);
+    // error log: the user had to fix the reading / the reading cannot be drawn
+    const engine = recognizedInfo ? recognizedInfo.engine : '';
+    if (expr !== recognizedExpr.trim()) errLog('ocrCorrected', { recognized_text: recognizedExpr, corrected_text: expr, latex: recognizedInfo && recognizedInfo.latex, engine });
+    if (fn.error) {
+      errLog('ocrFail', {
+        stage: 'plot',
+        message_he: `הביטוי דורש תיקון קטן – אפשר לערוך אותו בשדה (${fn.error})`,
+        raw_message: `plot: ${fn.error}`,
+        recognized_text: expr, latex: recognizedInfo && recognizedInfo.latex, engine,
+      });
+    }
     if (fn.error) toast('הביטוי דורש תיקון קטן – אפשר לערוך אותו בשדה', true);
     else toast(params.length ? `הפונקציה שורטטה · נוצרו סליידרים: \u2066${params.join(', ')}\u2069` : 'הפונקציה שורטטה');
   }
@@ -2905,6 +2921,14 @@
   const stat = (name, title) => { try { window.Stats && window.Stats.event(name, title); } catch (_) { /* never break the app */ } };
   const PHOTO_SOURCE = { camera: 'צילום במצלמה', upload: 'העלאת תמונה מהגלריה', drop: 'גרירת תמונה', paste: 'הדבקת תמונה' };
   let recognizedExpr = '';                     // what the recognizer gave, to count whether the user had to fix it
+  let recognizedInfo = null;                   // { latex, engine } of that reading, for the error log
+
+  // the error log (js/errors/error-logger.js): never allowed to break the app
+  const errLog = (method, ...args) => { try { if (window.ErrorLog) window.ErrorLog[method](...args); } catch (_) { /* never break the app */ } };
+  // a bug in the code (TypeError, ReferenceError…), as opposed to a failure the user was told about
+  const isBug = (e) => !!e && typeof e === 'object' && !e.userFacing && !('details' in e)
+    && /^(TypeError|ReferenceError|RangeError|SyntaxError|InternalError|EvalError|URIError)$/.test(e.name || '');
+  const engineLabel = (ocr) => { try { return ocr && ocr.engine ? ocr.engine.label : ''; } catch (_) { return ''; } };
 
   async function handleImage(file, source) {
     if (ocrBusy) { toast('כבר מזהה תמונה – רגע אחד…'); return; }
@@ -2915,6 +2939,7 @@
     const gen = ++ocrGen;
     const stale = () => gen !== ocrGen;
     let payload = null, im = null;
+    let stage = 'image', ocr = null, result = null;            // how far it got (for the error log)
     try {
       // 1. open the image and let the user mark the equation
       try { im = await decodeImage(file); } catch (_) { im = null; }
@@ -2927,8 +2952,9 @@
       if (stale()) return;
 
       // 2. make sure the engine is loaded (first time: download with a progress bar)
+      stage = 'engine';
       const what = payload.cropped ? 'אזור נבחר' : 'תמונה מלאה';
-      const ocr = await getOcr();
+      ocr = await getOcr();
       if (ocr.state !== 'ready') {
         setOcrUI('loading', ENGINE_TEXT.loading, payload.preview, 'מתבצעת פעם אחת בלבד – בפעם הבאה הזיהוי יהיה מיידי.');
         ocrProgress.hidden = false;
@@ -2945,7 +2971,7 @@
       // 3. recognize on this device
       const t0 = performance.now();
       setOcrUI('loading', 'מזהה משוואה...', payload.preview, `${what} · ${payload.size} · על המכשיר`);
-      let result;
+      stage = 'ocr';
       try {
         // the app's own parser must accept the result; if not, the module retries with another cleaning
         result = await ocr.recognize(payload.canvas, {
@@ -2955,14 +2981,16 @@
         if (stale()) return;
         const e = errorWith(err.message || 'הזיהוי נכשל', err.details || '');
         e.preview = err.preview;                              // show what the model actually saw
+        e.cause = err;                                        // the original error (stack, stage) for the error log
         throw e;
       }
       if (stale()) return;
 
       // 4. LaTeX -> plain text -> the same normalizer as typed input
+      stage = 'parse';
       let norm;
       try { norm = NZ.normalize(result.plain); }
-      catch (e) { throw errorWith(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${result.latex.slice(0, 200)}`); }
+      catch (e) { throw Object.assign(errorWith(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${result.latex.slice(0, 200)}`), { cause: e }); }
       if (!norm) throw errorWith('לא זוהתה פונקציה בתמונה', `LaTeX: ${result.latex.slice(0, 200)}`);
       const expr = ocr.tidyParens(norm.display);
 
@@ -2972,6 +3000,7 @@
       const where = result.engine && /ענן/.test(result.engine) ? 'זוהה בענן' : `זוהה על המכשיר${result.engine ? ` (${result.engine})` : ''}`;
       setOcrUI('done', 'זוהתה פונקציה – בדקו ואשרו', result.preview || payload.preview, `${what} · ${secs} שניות · ${where}${cleanNote}`);
       recognizedExpr = expr;
+      recognizedInfo = { latex: result.latex, engine: result.engine || engineLabel(ocr) };
       stat('ocr-success', 'זיהוי הצליח');
       openReview(expr);
     } catch (err) {
@@ -2980,6 +3009,20 @@
       // keep the exact reason on screen (until the next attempt) so it can be read / reported
       setOcrUI('error', err.message || 'הזיהוי נכשל', err.preview || (payload && payload.preview), err.details || '');
       toast(err.message || 'הזיהוי נכשל', true);
+      // error log: a bug in the code is a crash; anything the user was told about is a failed recognition
+      const src = (err && err.cause) || err;
+      const where = (src && src.stage) || stage;
+      if (isBug(src)) errLog('capture', src, { stage: where, extra: { engine: (result && result.engine) || engineLabel(ocr), latex: result && result.latex } });
+      else {
+        errLog('ocrFail', {
+          stage: where,
+          message_he: (err && err.message) || 'הזיהוי נכשל',
+          error: err,
+          recognized_text: result && result.plain,
+          latex: result && result.latex,
+          engine: (result && result.engine) || (stage !== 'image' ? engineLabel(ocr) : ''),
+        });
+      }
     } finally {
       if (im) im.done();
       if (!stale()) {

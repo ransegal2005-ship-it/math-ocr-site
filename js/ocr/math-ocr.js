@@ -27,13 +27,13 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below (and in
 // ocr-worker.js), and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261211b';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261211b';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261211b';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261211b';
-import { recognizeRemote } from './remote-engine.js?v=20261211b';
+import { OCR_CONFIG as C } from './config.js?v=20261214a';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261214a';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261214a';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261214a';
+import { recognizeRemote } from './remote-engine.js?v=20261214a';
 
-export const VERSION = '20261211b';
+export const VERSION = '20261214a';
 
 const STORE_KEY = 'mathocr.engine';         // 'auto' | an engine name (chosen by the user)
 const FALLBACK_KEY = 'mathocr.fallback';    // an engine that could not run on this device (memory / browser)
@@ -54,6 +54,21 @@ function userError(message, details) {
   e.details = details || '';
   e.userFacing = true;
   return e;
+}
+
+// marks where an error happened, for the error log (js/errors/error-logger.js): 'engine' (loading),
+// 'preprocess' (cleaning the picture), 'ocr' (the model), 'parse' (LaTeX -> expression). Changes nothing else.
+function tag(err, stage) {
+  if (err && typeof err === 'object' && !err.stage) { try { err.stage = stage; } catch (_) { /* frozen */ } }
+  return err;
+}
+
+// cleanPhoto / fixLetters (preprocess.js) with their failures marked as 'preprocess'
+function clean(source, opts) {
+  try { return cleanPhoto(source, opts); } catch (e) { throw tag(e, 'preprocess'); }
+}
+function letters(canvas, latex) {
+  try { return fixLetters(canvas, latex); } catch (e) { throw tag(e, 'preprocess'); }
 }
 
 function store(key, value) {
@@ -102,7 +117,7 @@ function failAll(err) {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261211b', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261214a', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -120,7 +135,7 @@ function getWorker() {
       pending.delete(m.id); clearTimeout(p.timer);
       p.resolve(m);
     } else if (m.type === 'error') {
-      const err = explain(`${m.message}${m.details ? ' | ' + m.details : ''}`);
+      const err = tag(explain(`${m.message}${m.details ? ' | ' + m.details : ''}`), m.id != null ? 'ocr' : 'engine');
       const p = m.id != null && pending.get(m.id);
       if (p) { pending.delete(m.id); clearTimeout(p.timer); p.reject(err); }
       const w = m.id == null && loadWaiters.get(m.engine);   // the failure happened while loading
@@ -131,7 +146,9 @@ function getWorker() {
   // the worker itself died (failed to start, or the tab ran out of memory)
   worker.addEventListener('error', (e) => {
     e.preventDefault();
-    const err = explain(e.message || 'worker error');
+    const err = tag(explain(e.message || 'worker error'), state === 'loading' ? 'engine' : 'ocr');
+    // where in the worker it broke, kept apart from .details (whose text decides the fallback)
+    if (e.filename) err.cause = { name: 'WorkerError', message: e.message || 'worker error', stack: `at ${e.filename}:${e.lineno || 0}:${e.colno || 0}` };
     try { worker.terminate(); } catch (_) { /* already gone */ }
     worker = null;
     failAll(err);
@@ -189,7 +206,7 @@ export function load(onProgress) {
     if (lastProgress && state === 'loading') onProgress(lastProgress);
   }
   if (state === 'ready') return Promise.resolve({ ms: 0 });
-  if (!isSupported()) return Promise.reject(userError('הדפדפן הזה לא תומך בזיהוי מקומי. נסו Chrome, Edge או Safari מעודכנים.'));
+  if (!isSupported()) return Promise.reject(tag(userError('הדפדפן הזה לא תומך בזיהוי מקומי. נסו Chrome, Edge או Safari מעודכנים.'), 'engine'));
   if (!loadPromise) {
     state = 'loading';
     lastProgress = null;
@@ -241,7 +258,7 @@ async function runModel(cv) {
   const r = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(Object.assign(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`), { kind: 'timeout' }));
+      reject(Object.assign(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`), { kind: 'timeout', stage: 'ocr' }));
     }, C.inferenceTimeoutMs);
     pending.set(id, { resolve, reject, timer });
     getWorker().postMessage({ type: 'recognize', engine: name, id, rgba: data, width: cv.width, height: cv.height }, [data.buffer]);
@@ -255,20 +272,22 @@ const TABLE_LIKE = /\\begin|\\hline|\\end\{|&|\\\\/;
 // LaTeX from the model -> {latex, cleaned, plain}, or a user-facing error
 function checkLatex(rawLatex, validate) {
   const latex = String(rawLatex || '').trim();
-  if (!latex) throw userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.');
+  if (!latex) throw tag(userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.'), 'ocr');
   // a blurry or empty picture makes the model repeat one token until the length limit
   if (/(\S)(?:\s*\1){19,}/.test(latex)) {
-    throw userError('התמונה לא ברורה מספיק לזיהוי. נסו לצלם קרוב יותר, באור טוב, ולחתוך רק את הנוסחה.', `LaTeX: ${latex.slice(0, 120)}…`);
+    throw tag(userError('התמונה לא ברורה מספיק לזיהוי. נסו לצלם קרוב יותר, באור טוב, ולחתוך רק את הנוסחה.', `LaTeX: ${latex.slice(0, 120)}…`), 'ocr');
   }
   let conv;
   try {
     conv = latexToExpression(latex);
   } catch (e) {
-    throw userError(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${latex.slice(0, 200)}`);
+    const err = tag(userError(`הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט (${e.userFacing ? e.message : 'שגיאת המרה'}).`, `LaTeX: ${latex.slice(0, 200)}`), 'parse');
+    err.cause = e;                       // the converter's own stack (file / line) for the error log
+    throw err;
   }
-  if (!conv.plain) throw userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.', `LaTeX: ${latex.slice(0, 200)}`);
+  if (!conv.plain) throw tag(userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.', `LaTeX: ${latex.slice(0, 200)}`), 'parse');
   if (validate && !validate(conv.plain)) {
-    throw userError('הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט. נסו לחתוך רק את הנוסחה ולזהות שוב.', `LaTeX: ${latex.slice(0, 200)}`);
+    throw tag(userError('הנוסחה שזוהתה אינה פונקציה שאפשר לשרטט. נסו לחתוך רק את הנוסחה ולזהות שוב.', `LaTeX: ${latex.slice(0, 200)}`), 'parse');
   }
   return { latex, cleaned: conv.cleaned, plain: conv.plain };
 }
@@ -319,7 +338,7 @@ function inside(small, big) {
 async function readPart(canvas, wholeTex) {
   const first = await runModel(canvas);
   let ms = first.ms || 0;
-  const fix = (raw) => { const t = partLatex(raw); return t ? (flag('fixLetters') ? fixLetters(canvas, t).latex : t) : null; };
+  const fix = (raw) => { const t = partLatex(raw); return t ? (flag('fixLetters') ? letters(canvas, t).latex : t) : null; };
   const own = fix(first.latex), other = wholeTex ? fix(wholeTex) : null;   // same shape checks on both
   if (!own || !other) return { latex: own || other, ms };
   const A = symbols(own), B = symbols(other);
@@ -390,8 +409,8 @@ function flag(name) { return !!C.engines[currentEngine()][name]; }
  */
 export async function recognize(source, opts = {}) {
   // on this thread (needs a <canvas>): shadows, grey paper, notebook lines and specks are removed
-  const first = cleanPhoto(source, { variant: 'auto' });
-  if (!first.inkFound) throw userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.');
+  const first = clean(source, { variant: 'auto' });
+  if (!first.inkFound) throw tag(userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.'), 'preprocess');
 
   // 1. the cloud recognizer, when one is set up: a few seconds at most, then the device takes over
   if (C.remote && C.remote.url) {
@@ -467,7 +486,7 @@ async function readOnDevice(source, first, opts) {
   const variants = ['auto', 'strict', 'gentle'];
   let lastError = null, preview = null, totalMs = 0, fallback = null;
   for (let k = 0; k < variants.length; k++) {
-    const cleaned = k === 0 ? first : cleanPhoto(source, { variant: variants[k] });
+    const cleaned = k === 0 ? first : clean(source, { variant: variants[k] });
     if (!cleaned.inkFound) continue;
     preview = cleaned.canvas.toDataURL('image/png');
     try {
@@ -475,7 +494,7 @@ async function readOnDevice(source, first, opts) {
       totalMs += result.ms || 0;
       let latex = String(result.latex || '');
       // one line (no fraction, no rows): b/d and e/c by their shape in the picture
-      if (flag('fixLetters') && !/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
+      if (flag('fixLetters') && !/\\d?frac|\\\\|\\begin/.test(latex)) latex = letters(cleaned.canvas, latex).latex;
       let ok = null, bad = null;
       try { ok = checkLatex(latex, opts.validate); } catch (e) {
         if (!e.userFacing) throw e;
@@ -498,7 +517,7 @@ async function readOnDevice(source, first, opts) {
   }
   if (fallback) return { ...fallback, ms: totalMs };
   if (lastError) lastError.preview = preview;
-  throw lastError || userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.');
+  throw lastError || tag(userError('לא זוהתה נוסחה בתמונה. נסו לחתוך קרוב יותר לנוסחה.'), 'ocr');
 }
 
 export const MathOCR = {
