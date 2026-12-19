@@ -18,9 +18,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <!-- error log (Supabase): first of all scripts, so it also catches the errors of the ones below.
      config.js = the Supabase address and public key (empty = console only) -->
-<script src="./js/errors/config.js?v=20261214a"></script>
-<script src="./js/errors/translate-he.js?v=20261214a"></script>
-<script src="./js/errors/error-logger.js?v=20261214a"></script>
+<script src="./js/errors/config.js?v=20261219a"></script>
+<script src="./js/errors/translate-he.js?v=20261219a"></script>
+<script src="./js/errors/error-logger.js?v=20261219a"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -158,6 +158,8 @@
   .ocr-status .sub{font-size:11.5px;color:var(--ink-3);margin-top:3px;line-height:1.45}
   .ocr-status .sub:empty{display:none}
   .ocr-status.error{border-color:#f0c9c9;background:#fff5f5}
+  .ocr-status .ocr-stop{flex:none;height:32px;padding:0 12px;font-size:13px}
+  .ocr-status .ocr-stop[hidden]{display:none}
   /* check-before-plotting box: the recognized function, editable, with one-tap swaps for look-alike letters */
   .ocr-review{margin-top:10px;border:1px solid var(--line-2);border-radius:12px;padding:12px;background:#fbfcff}
   .ocr-review[hidden]{display:none}
@@ -676,6 +678,7 @@
           <div class="txt"><b id="ocrText">מזהה משוואה...</b><div class="sub" id="ocrSub"></div>
             <div class="ocr-progress" id="ocrProgress" hidden><i id="ocrProgressBar"></i></div></div>
           <div class="spinner" id="ocrSpinner"></div>
+          <button type="button" class="btn ocr-stop" id="ocrStop" hidden>ביטול</button>
         </div>
         <div class="ocr-review" id="ocrReview" hidden>
           <div class="ocr-review-head">בדקו שהפונקציה תואמת לכתוב, ותקנו אם צריך:</div>
@@ -832,8 +835,8 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js?v=20261214a"></script>
-<script src="./js/analytics.js?v=20261214a" defer></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261219a"></script>
+<script src="./js/analytics.js?v=20261219a" defer></script>
 <script>
 (() => {
   'use strict';
@@ -2525,6 +2528,7 @@
   const btnCamera = $('btnCamera'), btnUpload = $('btnUpload');
   let ocrBusy = false;
   let ocrGen = 0;          // bumped by "ניקוי" – a recognition started before it is ignored
+  let ocrAbort = null;     // stops the recognition in progress ("ביטול", a new picture, "ניקוי")
 
   btnCamera.addEventListener('click', () => $('fileCamera').click());
   btnUpload.addEventListener('click', () => $('fileUpload').click());
@@ -2618,7 +2622,7 @@
 
   // the module is a <script type="module">: it may arrive a moment after this script
   // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
-  const OCR_FILES_VERSION = '20261214a';
+  const OCR_FILES_VERSION = '20261219a';
 
   function getOcr() {
     const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {
@@ -2895,6 +2899,15 @@
   ocrEdit.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); plotReviewed(); } });
   $('ocrPlot').addEventListener('click', plotReviewed);
   $('ocrCancel').addEventListener('click', () => { closeReview(); setOcrUI('idle'); });
+  // "ביטול" while reading: the worker stops at once. During the first download of the engine only the
+  // waiting stops – the download goes on in the background, ready for the next picture.
+  $('ocrStop').addEventListener('click', () => {
+    if (ocrAbort) { ocrAbort.abort(); ocrAbort = null; }
+    ocrGen++;
+    ocrBusy = false;
+    setOcrUI('idle');
+    toast('הזיהוי בוטל');
+  });
 
   function setOcrUI(mode, text, preview, sub) {
     if (preview) ocrThumb.src = preview;
@@ -2904,9 +2917,9 @@
     ocrStatus.classList.toggle('error', mode === 'error');
     ocrSpinner.style.display = mode === 'loading' ? '' : 'none';
     if (mode !== 'loading') ocrProgress.hidden = true;
-    // lock the upload buttons while a recognition is running (no double submits)
+    // while a recognition runs: "ביטול" is shown, and a new picture (the same buttons) replaces it
     const busy = mode === 'loading';
-    btnCamera.disabled = btnUpload.disabled = busy;
+    $('ocrStop').hidden = !busy;
     ocrCard.classList.toggle('busy', busy);
     ocrCard.setAttribute('aria-busy', String(busy));
   }
@@ -2931,13 +2944,16 @@
   const engineLabel = (ocr) => { try { return ocr && ocr.engine ? ocr.engine.label : ''; } catch (_) { return ''; } };
 
   async function handleImage(file, source) {
-    if (ocrBusy) { toast('כבר מזהה תמונה – רגע אחד…'); return; }
     if (file.type && !file.type.startsWith('image/')) { toast('יש לבחור קובץ תמונה', true); return; }
+    // a new picture while another one is being read: that recognition is cancelled
+    if (ocrAbort) ocrAbort.abort();
+    if (crop) closeCropper('cancel');
     ocrBusy = true;
     stat(`photo-${source || 'upload'}`, PHOTO_SOURCE[source] || PHOTO_SOURCE.upload);
     closeReview();                                            // a new picture replaces the one waiting for a check
     const gen = ++ocrGen;
     const stale = () => gen !== ocrGen;
+    const abort = ocrAbort = new AbortController();
     let payload = null, im = null;
     let stage = 'image', ocr = null, result = null;            // how far it got (for the error log)
     try {
@@ -2976,6 +2992,7 @@
         // the app's own parser must accept the result; if not, the module retries with another cleaning
         result = await ocr.recognize(payload.canvas, {
           validate: (plain) => { try { return !!NZ.normalize(plain); } catch { return false; } },
+          signal: abort.signal,
         });
       } catch (err) {
         if (stale()) return;
@@ -3025,6 +3042,7 @@
       }
     } finally {
       if (im) im.done();
+      if (ocrAbort === abort) ocrAbort = null;
       if (!stale()) {
         ocrBusy = false;
         btnCamera.disabled = btnUpload.disabled = false;
@@ -3097,7 +3115,8 @@
     if (crop) closeCropper('cancel');
     // 4. image input: cancel a running recognition and clear the file inputs,
     //    so choosing the very same image again triggers a new recognition
-    ocrGen++;                 // a recognition still running on the device is ignored when it ends
+    if (ocrAbort) { ocrAbort.abort(); ocrAbort = null; }   // a recognition still running on the device stops
+    ocrGen++;                 // ...and its result, if one still comes, is ignored
     ocrBusy = false;
     $('fileCamera').value = '';
     $('fileUpload').value = '';
