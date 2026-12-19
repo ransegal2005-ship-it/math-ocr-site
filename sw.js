@@ -79,8 +79,19 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
+  // the error log (js/errors/error-logger.js) talks to Supabase: never cached, never answered from here
+  if (url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.in')) return;
+
+  // the private admin panel (admin/) is not part of the app: never cached, and never stored as the
+  // app's saved page (that would open the panel instead of the calculator offline)
+  if (url.origin === self.location.origin && url.pathname.includes('/admin/')) return;
+
+  // the Supabase settings change once (when the owner fills them in): network first, so a new
+  // address/key is used at once, and the saved copy only offline
   if (req.mode === 'navigate' && url.origin === self.location.origin) {
     event.respondWith(networkFirst(req));
+  } else if (url.origin === self.location.origin && url.pathname.endsWith('/js/errors/config.js')) {
+    event.respondWith(networkFirstFile(req));
   } else if (url.origin === self.location.origin) {
     event.respondWith(staleWhileRevalidate(req));
   } else if (CDN_HOSTS.has(url.hostname)) {
@@ -99,6 +110,20 @@ async function networkFirst(req) {
     return res;
   } catch (err) {
     const saved = await cache.match('./');
+    if (saved) return saved;
+    throw err;
+  }
+}
+
+// one of our files that must be fresh (js/errors/config.js): the network, else the saved copy
+async function networkFirstFile(req) {
+  const cache = await caches.open(APP);
+  try {
+    const res = await fetch(req, { cache: 'no-cache' });
+    if (res.ok) cache.put(req, res.clone());
+    return res;
+  } catch (err) {
+    const saved = await cache.match(req, { ignoreSearch: true });
     if (saved) return saved;
     throw err;
   }
