@@ -18,17 +18,25 @@ const GOATCOUNTER_CODE = 'math-graph';
   const QUEUE_KEY = 'stats-queue';           // events from offline use, sent when the network is back
   const QUEUE_MAX = 40;
 
+  // localStorage can be blocked (private browsing, some in-app browsers): then it reads as empty and
+  // writes are dropped, and the page goes on as usual
+  const getLS = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const setLS = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (_) { return false; } };
+  const delLS = (k) => { try { localStorage.removeItem(k); return true; } catch (_) { return false; } };
+
   // the owner can exclude his own devices: site.../#nostats toggles it on this browser
   if (location.hash === '#nostats') {
-    const off = localStorage.getItem('stats-off') === '1';
-    if (off) localStorage.removeItem('stats-off'); else localStorage.setItem('stats-off', '1');
+    const off = getLS('stats-off') === '1';
+    const saved = off ? delLS('stats-off') : setLS('stats-off', '1');
     history.replaceState(null, '', location.pathname + location.search);
-    setTimeout(() => alert(off ? 'הסטטיסטיקה הופעלה שוב בדפדפן הזה.' : 'הכניסות שלך מהדפדפן הזה לא ייספרו בסטטיסטיקה.'), 300);
+    const msg = !saved ? 'הדפדפן הזה לא מאפשר לשמור הגדרות (למשל בגלישה פרטית), ולכן אי אפשר להחריג אותו מהסטטיסטיקה.'
+      : off ? 'הסטטיסטיקה הופעלה שוב בדפדפן הזה.' : 'הכניסות שלך מהדפדפן הזה לא ייספרו בסטטיסטיקה.';
+    setTimeout(() => alert(msg), 300);
   }
 
   function disabled() {
     if (!endpoint) return true;
-    if (localStorage.getItem('stats-off') === '1') return true;
+    if (getLS('stats-off') === '1') return true;
     if (location.protocol === 'file:') return true;
     if (/^(localhost|127\.|10\.|192\.168\.|0\.0\.0\.0)/.test(location.hostname)) return true;
     if (navigator.webdriver) return true;    // automated test browsers

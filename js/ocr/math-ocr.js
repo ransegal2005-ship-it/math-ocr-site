@@ -29,15 +29,15 @@
 // Loaded from index.html with:  <script type="module" src="./js/ocr/math-ocr.js"></script>
 
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
-// When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below (and in
-// ocr-worker.js), and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261219a';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261219a';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261219a';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261219a';
-import { recognizeRemote } from './remote-engine.js?v=20261219a';
+// The version is the same in every file of the site: change it only with  sh tools/bump-version.sh <new>
+// (and  sh tools/bump-version.sh --check  says whether all the places match).
+import { OCR_CONFIG as C } from './config.js?v=20261219b';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261219b';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261219b';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261219b';
+import { recognizeRemote } from './remote-engine.js?v=20261219b';
 
-export const VERSION = '20261219a';
+export const VERSION = '20261219b';
 
 const STORE_KEY = 'mathocr.engine';         // 'auto' | an engine name (chosen by the user)
 const FALLBACK_KEY = 'mathocr.fallback';    // an engine that could not run on this device (memory / browser)
@@ -180,7 +180,7 @@ export function cancel() {
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261219a', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261219b', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
