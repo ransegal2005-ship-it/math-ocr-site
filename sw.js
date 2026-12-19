@@ -5,16 +5,17 @@
 //     when there is no network
 //   - our own files (js/ocr/*, icons, manifest): served from the cache, refreshed in the background
 //   - pinned CDN files (math.js, Plotly, Transformers.js, the ONNX runtime, fonts): cache first – their
-//     URLs carry a version, so a cached copy is never stale
+//     URLs carry a version, so a cached copy is never stale. They are fetched with CORS, so the answer's
+//     status can be read: only a successful download is kept (never an error page, forever)
 //   - the model files from Hugging Face: not touched here. Transformers.js keeps them in its own cache
 //     ("transformers-cache"), and they are far too big to copy twice. Only the small .json settings
 //     files are kept here too (network first): Transformers.js asks for some of them at "main" even
 //     when a revision is pinned, and offline that request would stop the engine from loading.
 // Raise VERSION when this file changes; old caches are deleted on activation.
 
-const VERSION = '20261211e';
+const VERSION = '20261219a';
 const APP = `app-${VERSION}`;
-const CDN = 'cdn-v1';                     // versioned URLs: kept across app versions
+const CDN = 'cdn-v2';                     // versioned URLs: kept across app versions (v1 could hold failed downloads)
 const HF_META = 'hf-meta-v1';             // small model settings files (.json) from Hugging Face
 
 // the minimum for the first offline start (the rest is cached the first time it is used)
@@ -36,10 +37,9 @@ self.addEventListener('install', (event) => {
     const app = await caches.open(APP);
     await app.addAll(PRECACHE);
     const cdn = await caches.open(CDN);
-    // the page loads these with plain <script> tags (no-cors): store the same kind of response
     await Promise.all(CDN_PRECACHE.map(async (url) => {
       if (await cdn.match(url)) return;
-      try { await cdn.put(url, await fetch(url, { mode: 'no-cors' })); } catch (_) { /* cached on first use */ }
+      try { await fetchToCache(cdn, url); } catch (_) { /* cached on first use */ }
     }));
     await self.skipWaiting();
   })());
@@ -67,8 +67,8 @@ self.addEventListener('message', (event) => {
         if (!same && !CDN_HOSTS.has(url.hostname)) continue;
         const cache = same ? app : cdn;
         if (await cache.match(url.href)) continue;
-        const res = await fetch(url.href, same ? {} : { mode: 'no-cors' });
-        if (res.ok || res.type === 'opaque') await cache.put(url.href, res);
+        if (same) { const res = await fetch(url.href); if (res.ok) await cache.put(url.href, res); }
+        else await fetchToCache(cache, url.href);
       } catch (_) { /* next time */ }
     }
   })());
@@ -145,8 +145,18 @@ async function cacheFirst(req) {
   const cache = await caches.open(CDN);
   const saved = await cache.match(req, { ignoreVary: true });
   if (saved) return saved;
-  const res = await fetch(req);
-  // opaque (no-cors <script>) responses are stored too: they are what the page asked for
-  if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
+  try {
+    const res = await fetchToCache(cache, req.url);
+    if (res.ok) return res;
+  } catch (_) { /* no CORS on this file, or no network: the page's own request below */ }
+  return fetch(req);                                  // not kept
+}
+
+// A CDN file fetched with CORS (jsDelivr and Google Fonts allow it), so its status can be read even
+// when the page asked for it with a plain <script>/<link> (no-cors, whose answers hide the status).
+// Kept only when the download succeeded. Returns the response either way.
+async function fetchToCache(cache, url) {
+  const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+  if (res.ok) await cache.put(url, res.clone());
   return res;
 }

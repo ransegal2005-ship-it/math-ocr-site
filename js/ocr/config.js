@@ -68,7 +68,8 @@ export const OCR_CONFIG = Object.freeze({
 
   device: 'wasm',               // WebAssembly runs on every modern browser, phones included
   maxNewTokens: 160,            // longest LaTeX answer (a school function is far shorter)
-  inferenceTimeoutMs: 90_000,   // one recognition (slow phones need many seconds)
+  inferenceTimeoutMs: 90_000,   // one pass of the model over one picture (slow phones need many seconds)
+  totalTimeoutMs: 90_000,       // a whole recognition: every cleaning, fraction re-read and second opinion together
 
   // Optional cloud recognizer. Empty url = off (the default: nothing leaves the device).
   // The endpoint gets POST { image: "data:image/png;base64,..." } and answers { latex: "..." }.

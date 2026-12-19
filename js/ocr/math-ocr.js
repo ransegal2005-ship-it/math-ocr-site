@@ -6,8 +6,11 @@
 //   MathOCR.isSupported()                 -> boolean
 //   await MathOCR.isCached()              -> true if the current engine is already in the browser's cache
 //   await MathOCR.load(onProgress?)       -> loads the engine (once); onProgress({ loaded, total, percent })
-//   await MathOCR.recognize(canvasOrImage, { onProgress?, validate? })
+//   await MathOCR.recognize(canvasOrImage, { onProgress?, validate?, signal? })
 //        -> { latex, cleaned, plain, ms, preview, photo, engine }
+//           at most config.totalTimeoutMs after the engine is ready; a new call cancels the one before it,
+//           and so does signal (an AbortSignal). Cancelled: throws an error with kind 'cancelled';
+//           too long: kind 'deadline'.
 //           plain   = expression text for NZ.normalize()
 //           preview = data URL of the cleaned black-and-white picture the model read
 //           photo   = true when the picture was treated as a camera photo (shadows removed, black-and-white)
@@ -16,6 +19,7 @@
 //   MathOCR.setEngine(name | 'auto')      -> choose the engine on this device (kept in localStorage)
 //   MathOCR.tidyParens(text)              -> removes parentheses that change nothing
 //   MathOCR.suggestions(text)             -> look-alike letters to offer as one-tap swaps (b↔d, c↔e)
+//   MathOCR.cancel()                      -> stops the recognition in progress (the worker stops at once)
 //   MathOCR.state                         -> 'idle' | 'loading' | 'ready' | 'error'
 //
 // Engines (config.js): engineOrder[0] first; if it cannot load on this device, or fails while reading,
@@ -27,13 +31,13 @@
 // ?v=… : a new version of the site is never mixed with old copies of these files kept by the browser.
 // When you change any file in js/ocr, raise VERSION here, the same ?v= in the imports below (and in
 // ocr-worker.js), and OCR_FILES_VERSION + the <script src> in index.html.
-import { OCR_CONFIG as C } from './config.js?v=20261211b';
-import { cleanPhoto, fixLetters } from './preprocess.js?v=20261211b';
-import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261211b';
-import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261211b';
-import { recognizeRemote } from './remote-engine.js?v=20261211b';
+import { OCR_CONFIG as C } from './config.js?v=20261219a';
+import { cleanPhoto, fixLetters } from './preprocess.js?v=20261219a';
+import { fixHeader, latexToExpression, lookalikeSuggestions, stackToFrac, tidyParens } from './latex-to-expression.js?v=20261219a';
+import { fractionParts, mainFrac, replaceMainFrac } from './fraction-split.js?v=20261219a';
+import { recognizeRemote } from './remote-engine.js?v=20261219a';
 
-export const VERSION = '20261211b';
+export const VERSION = '20261219a';
 
 const STORE_KEY = 'mathocr.engine';         // 'auto' | an engine name (chosen by the user)
 const FALLBACK_KEY = 'mathocr.fallback';    // an engine that could not run on this device (memory / browser)
@@ -47,7 +51,9 @@ const pending = new Map();     // recognition id -> { resolve, reject, timer }
 let nextId = 1;
 const loadWaiters = new Map(); // engine -> { resolve, reject } of its running load
 const readyEngines = new Set();
-let active = null;             // the engine in use (name)
+let mainEngine = null;         // the engine this device reads with (name); a recognition never changes it
+let currentRun = null;         // the recognition in progress (a new one cancels it)
+let runSeq = 0;
 
 function userError(message, details) {
   const e = new Error(message);
@@ -71,7 +77,7 @@ function engineQueue() {
   const broken = stored(FALLBACK_KEY);
   return broken ? [...all.filter(n => n !== broken), ...all.filter(n => n === broken)] : all;
 }
-function currentEngine() { return active || engineQueue()[0]; }
+function currentEngine() { return mainEngine || engineQueue()[0]; }
 function nextEngine(name) { const q = engineQueue(); return q[q.indexOf(name) + 1] || null; }
 
 // Turns a technical failure into a short Hebrew explanation (the technical text stays in details).
@@ -89,20 +95,77 @@ function explain(raw) {
   return Object.assign(userError('מנוע הזיהוי נתקל בשגיאה. נסו שוב.', t), { kind: 'engine' });
 }
 
-function failAll(err) {
-  state = 'error';
+/**
+ * Stops the worker for real (a model pass cannot be interrupted any other way) and forgets what it had
+ * loaded. Everything waiting on it fails with `err`. The next request starts a new worker, which loads
+ * the engine again from the browser's cache (a few seconds, no download).
+ */
+function resetWorker(err) {
+  if (worker) { try { worker.terminate(); } catch (_) { /* already gone */ } worker = null; }
   for (const w of loadWaiters.values()) w.reject(err);
   loadWaiters.clear();
   readyEngines.clear();
   for (const p of pending.values()) { clearTimeout(p.timer); p.reject(err); }
   pending.clear();
-  loadPromise = null;
+  state = 'idle'; loadPromise = null; lastProgress = null;
+}
+
+function failAll(err) {
+  resetWorker(err);
+  state = 'error';
+}
+
+function cancelledError() {
+  return Object.assign(userError('הזיהוי בוטל.'), { kind: 'cancelled' });
+}
+
+/**
+ * One recognition: its id, and how it ends early (cancel, a newer picture, or config.totalTimeoutMs).
+ * Ending it while the worker reads for it stops the worker at once. The first download of the main
+ * engine is not stopped: it goes on in the background and is ready for the next picture.
+ */
+function startRun(signal) {
+  if (currentRun) currentRun.abort(cancelledError());       // a new picture replaces the one being read
+  const listeners = new Set();
+  const run = {
+    id: ++runSeq, aborted: false, reason: null, timer: null,
+    abort(reason) {
+      if (run.aborted) return;
+      run.aborted = true; run.reason = reason;
+      clearTimeout(run.timer);
+      if (currentRun === run) currentRun = null;
+      if (pending.size || (loadWaiters.size && state !== 'loading')) resetWorker(reason);
+      for (const fail of listeners) fail(reason);
+      listeners.clear();
+    },
+    /** throws when the run has ended */
+    check() { if (run.aborted) throw run.reason; },
+    /** the promise, or the run's end if it comes first */
+    until(promise) {
+      if (run.aborted) return Promise.reject(run.reason);
+      return new Promise((resolve, reject) => {
+        listeners.add(reject);
+        promise.then(resolve, reject).finally(() => listeners.delete(reject));
+      });
+    },
+  };
+  currentRun = run;
+  if (signal) {
+    if (signal.aborted) run.abort(cancelledError());
+    else signal.addEventListener('abort', () => run.abort(cancelledError()), { once: true });
+  }
+  return run;
+}
+
+/** stops the recognition in progress, if there is one */
+export function cancel() {
+  if (currentRun) currentRun.abort(cancelledError());
 }
 
 function getWorker() {
   if (worker) return worker;
   // relative to this file, so the site works from any folder or sub-path
-  worker = new Worker(new URL('./ocr-worker.js?v=20261211b', import.meta.url), { type: 'module', name: 'math-ocr' });
+  worker = new Worker(new URL('./ocr-worker.js?v=20261219a', import.meta.url), { type: 'module', name: 'math-ocr' });
 
   worker.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -131,10 +194,7 @@ function getWorker() {
   // the worker itself died (failed to start, or the tab ran out of memory)
   worker.addEventListener('error', (e) => {
     e.preventDefault();
-    const err = explain(e.message || 'worker error');
-    try { worker.terminate(); } catch (_) { /* already gone */ }
-    worker = null;
-    failAll(err);
+    failAll(explain(e.message || 'worker error'));
   });
   return worker;
 }
@@ -150,17 +210,22 @@ function loadEngine(name) {
 }
 
 /** moves to the next engine after `name` failed; resolves with the new engine's name or null */
-async function fallBack(name, err) {
+async function fallBack(run, name, err) {
   const next = nextEngine(name);
   if (!next) return null;
   // the device cannot run this engine (memory, old browser): remember it, so the next visit starts right
   if (err && err.kind === 'device' && stored(STORE_KEY) !== name) store(FALLBACK_KEY, name);
   console.warn(`[MathOCR] ${C.engines[name].label} failed (${err && err.details || err}), using ${C.engines[next].label}`);
-  try { getWorker().postMessage({ type: 'unload', engine: name }); } catch (_) { /* worker gone */ }
-  readyEngines.delete(name);
-  await loadEngine(next);
-  active = next;
+  unloadEngine(name);
+  await run.until(loadEngine(next));
+  mainEngine = next; state = 'ready';     // (a stopped worker had set 'idle')
   return next;
+}
+
+/** frees the memory of an engine (nothing to do when the worker is gone) */
+function unloadEngine(name) {
+  if (worker) { try { worker.postMessage({ type: 'unload', engine: name }); } catch (_) { /* worker gone */ } }
+  readyEngines.delete(name);
 }
 
 export function isSupported() {
@@ -198,13 +263,14 @@ export function load(onProgress) {
       for (;;) {
         try {
           const r = await loadEngine(name);
-          active = name; state = 'ready';
+          mainEngine = name; state = 'ready';
           return r;
         } catch (err) {
           const next = nextEngine(name);
           // a download failure: the next engine helps only if it is already in the cache (no network) –
           // or if only this engine's files are gone (404). Otherwise say so instead of a second failing download.
-          if (!next) throw err;
+          // A stopped worker (cancel / timeout) is not the engine's fault: no next engine for that.
+          if (!next || err.kind === 'cancelled' || err.kind === 'deadline' || err.kind === 'timeout') throw err;
           if (err.kind === 'network' && !/\b404\b/.test(err.details) && !(await isCached(next))) throw err;
           if (err.kind === 'device' && stored(STORE_KEY) !== name) store(FALLBACK_KEY, name);
           console.warn(`[MathOCR] ${C.engines[name].label} could not load (${err.details}), using ${C.engines[next].label}`);
@@ -213,7 +279,9 @@ export function load(onProgress) {
         }
       }
     })();
-    loadPromise.catch(() => { state = 'error'; loadPromise = null; });
+    const mine = loadPromise;
+    // (a reset of the worker has already set a new state: keep it)
+    mine.catch(() => { if (loadPromise === mine) { state = 'error'; loadPromise = null; } });
   }
   const p = loadPromise;
   if (onProgress) p.finally(() => progressListeners.delete(onProgress)).catch(() => {});
@@ -226,27 +294,26 @@ export function setEngine(name) {
   store(STORE_KEY, name === 'auto' ? null : name);
   if (name !== 'auto') store(FALLBACK_KEY, null);   // the user asked for it: try it again
   const want = currentEngineAfterChoice();
-  if (want !== active) {
-    if (active && worker) { try { worker.postMessage({ type: 'unload', engine: active }); } catch (_) { /* gone */ } readyEngines.delete(active); }
-    active = null; state = 'idle'; loadPromise = null; lastProgress = null;
+  if (want !== mainEngine) {
+    if (mainEngine) unloadEngine(mainEngine);
+    mainEngine = null; state = 'idle'; loadPromise = null; lastProgress = null;
   }
 }
 function currentEngineAfterChoice() { return engineQueue()[0]; }
 
-// one pass of the engine in use over one cleaned picture
-async function runModel(cv) {
-  const name = currentEngine();
+// one pass of the engine `name` over one cleaned picture, for the recognition `run`
+async function runModel(run, name, cv) {
+  run.check();
   const { data } = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
   const id = nextId++;
-  const r = await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
+    // too long: the worker is still busy with this picture, so stop it – the next reading must not wait behind it
     const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(Object.assign(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`), { kind: 'timeout' }));
+      resetWorker(Object.assign(userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `timeout ${C.inferenceTimeoutMs}ms`), { kind: 'timeout' }));
     }, C.inferenceTimeoutMs);
     pending.set(id, { resolve, reject, timer });
     getWorker().postMessage({ type: 'recognize', engine: name, id, rgba: data, width: cv.width, height: cv.height }, [data.buffer]);
   });
-  return r;
 }
 
 // signs that the model read the picture as a table / several rows (usually notebook lines left in it)
@@ -316,10 +383,10 @@ function inside(small, big) {
  * majority wins (the part's own reading when all three differ).
  * @returns {{ latex: string|null, ms: number }}
  */
-async function readPart(canvas, wholeTex) {
-  const first = await runModel(canvas);
+async function readPart(run, engine, canvas, wholeTex) {
+  const first = await runModel(run, engine, canvas);
   let ms = first.ms || 0;
-  const fix = (raw) => { const t = partLatex(raw); return t ? (flag('fixLetters') ? fixLetters(canvas, t).latex : t) : null; };
+  const fix = (raw) => { const t = partLatex(raw); return t ? (flag(engine, 'fixLetters') ? fixLetters(canvas, t).latex : t) : null; };
   const own = fix(first.latex), other = wholeTex ? fix(wholeTex) : null;   // same shape checks on both
   if (!own || !other) return { latex: own || other, ms };
   const A = symbols(own), B = symbols(other);
@@ -332,7 +399,7 @@ async function readPart(canvas, wholeTex) {
   const g = big.getContext('2d');
   g.imageSmoothingQuality = 'high';
   g.drawImage(canvas, 0, 0, big.width, big.height);
-  const again = await runModel(big);
+  const again = await runModel(run, engine, big);
   ms += again.ms || 0;
   const third = fix(again.latex);
   if (!third) return { latex: own, ms };
@@ -350,7 +417,7 @@ async function readPart(canvas, wholeTex) {
  *  - nothing written to the right of the bar: the fraction ends the formula, so whatever the first
  *    reading put after it (or instead of it) is dropped
  */
-async function readFractionParts(canvas, latex, validate) {
+async function readFractionParts(run, engine, canvas, latex, validate) {
   const parts = fractionParts(canvas);
   if (!parts) return null;
   const base = fixHeader(stackToFrac(latex));
@@ -358,8 +425,8 @@ async function readFractionParts(canvas, latex, validate) {
   const eq = base.indexOf('=');
   if (!whole && (parts.rightInk || eq < 0)) return null;
   try {
-    const top = await readPart(parts.top, whole && whole.top);
-    const bottom = await readPart(parts.bottom, whole && whole.bottom);
+    const top = await readPart(run, engine, parts.top, whole && whole.top);
+    const bottom = await readPart(run, engine, parts.bottom, whole && whole.bottom);
     const t = top.latex, b = bottom.latex;
     if (!t || !b) return null;
     const frac = `\\frac { ${t} } { ${b} }`;
@@ -374,8 +441,8 @@ async function readFractionParts(canvas, latex, validate) {
   }
 }
 
-// a setting of the engine in use (config.js)
-function flag(name) { return !!C.engines[currentEngine()][name]; }
+// a setting of an engine (config.js)
+function flag(engine, name) { return !!C.engines[engine][name]; }
 
 /**
  * Picture -> plottable expression.
@@ -383,12 +450,23 @@ function flag(name) { return !!C.engines[currentEngine()][name]; }
  * valid function: 'auto' (normal), 'strict' (only the darkest ink: for squared/lined paper),
  * 'gentle' (gray levels, no black-and-white: for faint pencil).
  * @param {HTMLCanvasElement|ImageBitmap|HTMLImageElement} source
- * @param {{ onProgress?: Function, validate?: (plain: string) => boolean }} [opts]
+ * @param {{ onProgress?: Function, validate?: (plain: string) => boolean, signal?: AbortSignal }} [opts]
  *        validate: extra check of the plain expression (e.g. that the app's own parser accepts it)
+ *        signal:   cancels this recognition (a newer call to recognize() cancels it too)
  * @returns {Promise<{latex, cleaned, plain, ms, preview, photo, variant, attempts, engine}>}
  *          on failure the thrown error carries .preview (the last cleaned picture)
  */
 export async function recognize(source, opts = {}) {
+  const run = startRun(opts.signal);      // cancels the recognition before it, if one is still running
+  try {
+    return await recognizeRun(run, source, opts);
+  } finally {
+    clearTimeout(run.timer);
+    if (currentRun === run) currentRun = null;
+  }
+}
+
+async function recognizeRun(run, source, opts) {
   // on this thread (needs a <canvas>): shadows, grey paper, notebook lines and specks are removed
   const first = cleanPhoto(source, { variant: 'auto' });
   if (!first.inkFound) throw userError('לא נמצא כתב בתמונה. נסו לצלם קרוב יותר ולחתוך רק את הנוסחה.');
@@ -396,36 +474,43 @@ export async function recognize(source, opts = {}) {
   // 1. the cloud recognizer, when one is set up: a few seconds at most, then the device takes over
   if (C.remote && C.remote.url) {
     try {
-      const r = await recognizeRemote(first.canvas, C.remote);
+      const r = await run.until(recognizeRemote(first.canvas, C.remote));
       const ok = checkLatex(r.latex, opts.validate);
       return { ...ok, ms: r.ms, preview: first.canvas.toDataURL('image/png'), photo: first.photo, variant: 'auto', attempts: 1, engine: C.remote.label };
     } catch (e) {
+      run.check();
       console.warn('[MathOCR] cloud recognizer:', e.details || e.message, '- reading on the device');
     }
   }
 
-  // 2. the engines on the device; an engine that breaks (not "unclear picture") hands over to the next one
-  await load(opts.onProgress);
+  // 2. the engines on the device; an engine that breaks (not "unclear picture") hands over to the next one.
+  // The time limit counts from here: the first download of the engine is not part of it.
+  await run.until(load(opts.onProgress));
+  run.check();
+  run.timer = setTimeout(() => run.abort(Object.assign(
+    userError('הזיהוי לקח יותר מדי זמן. נסו לחתוך רק את הנוסחה ולזהות שוב.', `deadline ${C.totalTimeoutMs}ms`),
+    { kind: 'deadline' })), C.totalTimeoutMs);
   for (;;) {
     const name = currentEngine();
     let r;
     try {
-      r = { ...(await readOnDevice(source, first, opts)), engine: C.engines[name].label };
+      r = { ...(await readOnDevice(run, name, source, first, opts)), engine: C.engines[name].label };
     } catch (e) {
+      run.check();                         // cancelled, or the time is up: stop here, no other engine
       const engineFailure = !e.userFacing || e.kind === 'engine' || e.kind === 'device' || e.kind === 'timeout';
       if (engineFailure && nextEngine(name)) {
-        try { if (!(await fallBack(name, e))) throw e; } catch (_) { throw e; }
+        try { if (!(await fallBack(run, name, e))) throw e; } catch (_) { run.check(); throw e; }
         continue;
       }
       // the picture gave no plottable function: a second opinion from the other engine, if there is one
-      const second = await secondOpinion(name, source, first, opts);
+      const second = await secondOpinion(run, name, source, first, opts);
       if (second) return second;
       throw e;
     }
     // a reading that looks wrong (a capital letter where a function has none: "V(x+4)" for √(x+4)):
     // ask the other engine, and keep its answer only if it looks right
     if (suspicious(r.plain)) {
-      const second = await secondOpinion(name, source, first, opts);
+      const second = await secondOpinion(run, name, source, first, opts);
       if (second && !suspicious(second.plain)) return second;
     }
     return r;
@@ -446,24 +531,25 @@ function suspicious(plain) {
  * never in a loop). It costs that engine's first download, so it runs only for a doubtful reading.
  * @returns {Promise<object|null>} the result, or null when it fails too
  */
-async function secondOpinion(name, source, first, opts) {
+async function secondOpinion(run, name, source, first, opts) {
   const other = nextEngine(name);
   if (!other || C.engines[name].secondOpinion === false) return null;
-  const was = active;
+  run.check();
   try {
-    await loadEngine(other);
-    active = other;
-    const r = await readOnDevice(source, first, opts);
+    await run.until(loadEngine(other));
+    const r = await readOnDevice(run, other, source, first, opts);
     return { ...r, engine: C.engines[other].label, secondOpinion: true };
   } catch (e) {
+    run.check();                         // cancelled, or the time is up
     console.warn(`[MathOCR] second opinion (${C.engines[other].label}) failed:`, e.details || e.message);
     return null;
   } finally {
-    active = was;                        // the main engine stays the main engine
+    // its memory back at once: two models side by side can close the tab on a phone
+    if (other !== mainEngine) unloadEngine(other);
   }
 }
 
-async function readOnDevice(source, first, opts) {
+async function readOnDevice(run, engine, source, first, opts) {
   const variants = ['auto', 'strict', 'gentle'];
   let lastError = null, preview = null, totalMs = 0, fallback = null;
   for (let k = 0; k < variants.length; k++) {
@@ -471,11 +557,11 @@ async function readOnDevice(source, first, opts) {
     if (!cleaned.inkFound) continue;
     preview = cleaned.canvas.toDataURL('image/png');
     try {
-      const result = await runModel(cleaned.canvas);
+      const result = await runModel(run, engine, cleaned.canvas);
       totalMs += result.ms || 0;
       let latex = String(result.latex || '');
       // one line (no fraction, no rows): b/d and e/c by their shape in the picture
-      if (flag('fixLetters') && !/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
+      if (flag(engine, 'fixLetters') && !/\\d?frac|\\\\|\\begin/.test(latex)) latex = fixLetters(cleaned.canvas, latex).latex;
       let ok = null, bad = null;
       try { ok = checkLatex(latex, opts.validate); } catch (e) {
         if (!e.userFacing) throw e;
@@ -483,7 +569,7 @@ async function readOnDevice(source, first, opts) {
       }
       const info = { preview, photo: cleaned.photo, variant: cleaned.variant, attempts: k + 1 };
       // a big fraction: read the numerator and the denominator again, each on its own
-      const split = flag('splitFractions') && latex.trim() ? await readFractionParts(cleaned.canvas, latex, opts.validate) : null;
+      const split = flag(engine, 'splitFractions') && latex.trim() ? await readFractionParts(run, engine, cleaned.canvas, latex, opts.validate) : null;
       if (split) { totalMs += split.ms; return { ...info, ...split.ok, ms: totalMs, split: true }; }
       if (bad) throw bad;
       const found = { ...ok, ...info };
@@ -502,7 +588,7 @@ async function readOnDevice(source, first, opts) {
 }
 
 export const MathOCR = {
-  version: VERSION, isSupported, isCached, load, recognize, setEngine, tidyParens, suggestions: lookalikeSuggestions,
+  version: VERSION, isSupported, isCached, load, recognize, cancel, setEngine, tidyParens, suggestions: lookalikeSuggestions,
   get state() { return state; },
   get engine() { const n = currentEngine(); const E = C.engines[n]; return { name: n, label: E.label, approxDownloadMB: E.approxDownloadMB }; },
   get engineChoice() { return stored(STORE_KEY) || 'auto'; },
