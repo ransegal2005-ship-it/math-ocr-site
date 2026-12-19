@@ -18,9 +18,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <!-- error log (Supabase): first of all scripts, so it also catches the errors of the ones below.
      config.js = the Supabase address and public key (empty = console only) -->
-<script src="./js/errors/config.js?v=20261219a"></script>
-<script src="./js/errors/translate-he.js?v=20261219a"></script>
-<script src="./js/errors/error-logger.js?v=20261219a"></script>
+<script src="./js/errors/config.js?v=20261219b"></script>
+<script src="./js/errors/translate-he.js?v=20261219b"></script>
+<script src="./js/errors/error-logger.js?v=20261219b"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -835,8 +835,8 @@
 <div class="toast" id="toast" role="alert"></div>
 
 <!-- Local math OCR (Transformers.js + Pix2Text MFR model, runs in the browser). Relative path: works on any host. -->
-<script type="module" src="./js/ocr/math-ocr.js?v=20261219a"></script>
-<script src="./js/analytics.js?v=20261219a" defer></script>
+<script type="module" src="./js/ocr/math-ocr.js?v=20261219b"></script>
+<script src="./js/analytics.js?v=20261219b" defer></script>
 <script>
 (() => {
   'use strict';
@@ -2622,7 +2622,7 @@
 
   // the module is a <script type="module">: it may arrive a moment after this script
   // the version of the js/ocr files this page was written for (see the ?v= in <script src> and in math-ocr.js)
-  const OCR_FILES_VERSION = '20261219a';
+  const OCR_FILES_VERSION = '20261219b';
 
   function getOcr() {
     const p = window.MathOCR ? Promise.resolve(window.MathOCR) : new Promise((resolve, reject) => {
@@ -3220,6 +3220,8 @@
   }
 
   const btn = document.getElementById('btnInstall');
+  // anonymous usage counts (js/analytics.js); never breaks the page
+  const stat = (name, title) => { try { if (window.Stats) window.Stats.event(name, title); } catch (_) { /* ignore */ } };
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   let offer = null;                                      // the browser's install prompt, kept for the button
 
@@ -3232,14 +3234,14 @@
   btn.addEventListener('click', async () => {
     if (!offer) return;
     btn.hidden = true;
-    if (window.Stats) window.Stats.event('install-button', 'לחיצה על כפתור ההתקנה');
+    stat('install-button', 'לחיצה על כפתור ההתקנה');      // (a failure there must not stop the install)
     offer.prompt();
     try { await offer.userChoice; } catch (_) { /* dismissed */ }
     offer = null;
   });
   window.addEventListener('appinstalled', () => {
     btn.hidden = true; offer = null;
-    if (window.Stats) window.Stats.event('app-installed', 'האתר הותקן כאפליקציה');
+    stat('app-installed', 'האתר הותקן כאפליקציה');
   });
 
   // iPhone / iPad Safari has no install prompt: explain "Add to Home Screen" in the help tips

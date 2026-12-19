@@ -11,7 +11,7 @@
 //                { type: 'result', engine, id, latex, ms }
 //                { type: 'error', engine, id?, message, details }
 
-import { OCR_CONFIG as C } from './config.js?v=20261219a';
+import { OCR_CONFIG as C } from './config.js?v=20261219b';
 
 let T = null;                    // the Transformers.js module
 const engines = new Map();       // name -> { model, processor, tokenizer, loading: Promise, loadMs, files: Map }

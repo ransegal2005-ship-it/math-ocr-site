@@ -11,9 +11,9 @@
 //     ("transformers-cache"), and they are far too big to copy twice. Only the small .json settings
 //     files are kept here too (network first): Transformers.js asks for some of them at "main" even
 //     when a revision is pinned, and offline that request would stop the engine from loading.
-// Raise VERSION when this file changes; old caches are deleted on activation.
+// VERSION is the site's version (sh tools/bump-version.sh <new>); old caches are deleted on activation.
 
-const VERSION = '20261219a';
+const VERSION = '20261219b';
 const APP = `app-${VERSION}`;
 const CDN = 'cdn-v2';                     // versioned URLs: kept across app versions (v1 could hold failed downloads)
 const HF_META = 'hf-meta-v1';             // small model settings files (.json) from Hugging Face
